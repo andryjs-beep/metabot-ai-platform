@@ -1,0 +1,103 @@
+/**
+ * src/routes/webhooks.js
+ * Meta Webhook endpoint.
+ *
+ * GET  /api/webhook  → Verification challenge (one-time setup)
+ * POST /api/webhook  → Receive real-time events from Instagram & Facebook
+ *
+ * IMPORTANT: Meta requires a 200 response within 20 seconds.
+ * We respond immediately and process events asynchronously.
+ */
+
+import { Router } from 'express';
+import { handleIncomingComment, handleIncomingDM } from '../services/instagramService.js';
+import {
+  handleIncomingComment as handleFBComment,
+  handleIncomingDM as handleFBDM,
+} from '../services/facebookService.js';
+import { handlePostbackEvent } from '../services/automationService.js';
+
+const router = Router();
+
+// ─── GET /api/webhook — Meta Verification ─────────────────────────────────────
+router.get('/', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+
+  if (mode === 'subscribe' && token === process.env.META_VERIFY_TOKEN) {
+    console.log('✅ Meta webhook verified successfully');
+    // Must return the challenge as plain text (not JSON)
+    return res.status(200).send(challenge);
+  }
+
+  console.warn('⚠️  Webhook verification failed — invalid token or mode');
+  return res.status(403).json({ error: 'Verification failed' });
+});
+
+// ─── POST /api/webhook — Incoming Events ──────────────────────────────────────
+router.post('/', (req, res) => {
+  const body = req.body;
+
+  // Always acknowledge immediately so Meta doesn't retry
+  res.status(200).json({ received: true });
+
+  // Process events asynchronously (don't await — we already responded)
+  setImmediate(() => processWebhookEvent(body));
+});
+
+/**
+ * Route the webhook payload to the correct service handler.
+ * @param {object} body - Parsed JSON body from Meta
+ */
+const processWebhookEvent = async (body) => {
+  try {
+    if (!body || !body.object) return;
+
+    // ── Instagram ────────────────────────────────────────────────────────────
+    if (body.object === 'instagram') {
+      for (const entry of body.entry || []) {
+        // Instagram Comments (via "changes" array)
+        for (const change of entry.changes || []) {
+          if (change.field === 'comments') {
+            await handleIncomingComment(change);
+          }
+        }
+
+        // Instagram DMs & Postback button clicks (via "messaging" array)
+        for (const messagingEvent of entry.messaging || []) {
+          if (messagingEvent.postback) {
+            await handlePostbackEvent(messagingEvent, 'instagram');
+          } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
+            await handleIncomingDM(messagingEvent);
+          }
+        }
+      }
+    }
+
+    // ── Facebook Page ────────────────────────────────────────────────────────
+    if (body.object === 'page') {
+      for (const entry of body.entry || []) {
+        // Facebook Comments
+        for (const change of entry.changes || []) {
+          if (change.field === 'feed' && change.value?.item === 'comment') {
+            await handleFBComment(change);
+          }
+        }
+
+        // Facebook Messenger DMs & Postback button clicks
+        for (const messagingEvent of entry.messaging || []) {
+          if (messagingEvent.postback) {
+            await handlePostbackEvent(messagingEvent, 'facebook');
+          } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
+            await handleFBDM(messagingEvent);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.error('❌ Error processing webhook event:', error.message);
+  }
+};
+
+export default router;

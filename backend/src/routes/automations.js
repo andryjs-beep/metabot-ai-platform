@@ -1,0 +1,190 @@
+/**
+ * src/routes/automations.js
+ * ManyChat-style per-post automation endpoints + Meta posts fetcher.
+ *
+ * GET    /api/automations/posts  → Fetch IG & FB posts from Meta Graph API
+ * GET    /api/automations        → List configured post automations
+ * POST   /api/automations        → Create/upsert automation for a post
+ * PUT    /api/automations/:id    → Update automation
+ * DELETE /api/automations/:id    → Delete automation
+ */
+
+import { Router } from 'express';
+import { body, validationResult } from 'express-validator';
+import Automation from '../models/Automation.js';
+import { getInstagramPosts, getFacebookPosts } from '../services/metaApi.js';
+
+const router = Router();
+
+const validate = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).json({ success: false, errors: errors.array() });
+  }
+  next();
+};
+
+// ─── GET /posts — Fetch live Instagram & Facebook posts ───────────────────────
+router.get('/posts', async (req, res) => {
+  const platform = req.query.platform || 'all';
+  const results = [];
+  const warnings = [];
+
+  if (platform === 'all' || platform === 'instagram') {
+    try {
+      const igPosts = await getInstagramPosts(20);
+      results.push(...igPosts);
+    } catch (err) {
+      warnings.push(`Instagram: ${err.message}`);
+    }
+  }
+
+  if (platform === 'all' || platform === 'facebook') {
+    try {
+      const fbPosts = await getFacebookPosts(20);
+      results.push(...fbPosts);
+    } catch (err) {
+      warnings.push(`Facebook: ${err.message}`);
+    }
+  }
+
+  results.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  res.json({
+    success: true,
+    data: results,
+    warnings,
+  });
+});
+
+// ─── GET / — List all saved automations ───────────────────────────────────────
+router.get('/', async (req, res, next) => {
+  try {
+    const filter = {};
+    if (req.query.platform) filter.platform = req.query.platform;
+
+    const automations = await Automation.find(filter).sort({ updatedAt: -1 }).lean();
+    res.json({ success: true, data: automations });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST / — Upsert automation for a specific post ───────────────────────────
+router.post(
+  '/',
+  [
+    body('platform').isIn(['instagram', 'facebook']).withMessage('platform must be instagram or facebook'),
+    body('postId').trim().notEmpty().withMessage('postId is required'),
+    body('commentReplies')
+      .optional()
+      .isArray({ max: 10 })
+      .withMessage('Máximo 10 respuestas de comentario permitidas'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const {
+        platform,
+        postId,
+        postCaption,
+        postThumbnail,
+        postPermalink,
+        isActive,
+        useAI,
+        triggerType,
+        keywords,
+        commentReplies,
+        dmFlow,
+      } = req.body;
+
+      const cleanReplies = Array.isArray(commentReplies)
+        ? commentReplies.map((r) => String(r).trim()).filter(Boolean).slice(0, 10)
+        : [];
+
+      const automation = await Automation.findOneAndUpdate(
+        { platform, postId },
+        {
+          $set: {
+            postCaption: postCaption || '',
+            postThumbnail: postThumbnail || null,
+            postPermalink: postPermalink || null,
+            isActive: isActive !== undefined ? Boolean(isActive) : true,
+            useAI: useAI !== undefined ? Boolean(useAI) : true,
+            triggerType: triggerType || 'all',
+            keywords: Array.isArray(keywords) ? keywords.map((k) => k.trim()).filter(Boolean) : [],
+            commentReplies: cleanReplies,
+            dmFlow: dmFlow || {},
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+
+      res.status(201).json({ success: true, data: automation });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── PUT /:id — Update existing automation ────────────────────────────────────
+router.put(
+  '/:id',
+  [
+    body('commentReplies')
+      .optional()
+      .isArray({ max: 10 })
+      .withMessage('Máximo 10 respuestas de comentario permitidas'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const allowed = [
+        'isActive',
+        'useAI',
+        'triggerType',
+        'keywords',
+        'commentReplies',
+        'dmFlow',
+      ];
+      const updates = {};
+      for (const field of allowed) {
+        if (req.body[field] !== undefined) {
+          updates[field] =
+            field === 'commentReplies'
+              ? req.body[field].map((r) => String(r).trim()).filter(Boolean).slice(0, 10)
+              : req.body[field];
+        }
+      }
+
+      const automation = await Automation.findByIdAndUpdate(
+        req.params.id,
+        { $set: updates },
+        { new: true, runValidators: true }
+      );
+
+      if (!automation) {
+        return res.status(404).json({ success: false, error: 'Automation not found' });
+      }
+
+      res.json({ success: true, data: automation });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── DELETE /:id ──────────────────────────────────────────────────────────────
+router.delete('/:id', async (req, res, next) => {
+  try {
+    const deleted = await Automation.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ success: false, error: 'Automation not found' });
+    }
+    res.json({ success: true, message: 'Automation deleted' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

@@ -1,0 +1,262 @@
+/**
+ * src/services/metaApi.js
+ * Thin wrapper around the Meta Graph API.
+ * All calls use the PAGE_ACCESS_TOKEN from env (or DB override).
+ */
+
+const GRAPH_API_VERSION = 'v21.0';
+const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
+
+/**
+ * Returns the page access token — prefers the env var,
+ * but can be overridden by passing a token explicitly.
+ */
+const getToken = (override = null) => {
+  const token = override || process.env.META_PAGE_ACCESS_TOKEN;
+  if (!token) {
+    throw new Error('META_PAGE_ACCESS_TOKEN is not configured.');
+  }
+  return token;
+};
+
+/**
+ * Generic POST helper for Graph API calls.
+ */
+const graphPost = async (endpoint, body, token) => {
+  const url = `${BASE_URL}/${endpoint}?access_token=${getToken(token)}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    const errMsg = data?.error?.message || `Graph API error on ${endpoint}`;
+    throw new Error(errMsg);
+  }
+
+  return data;
+};
+
+/**
+ * Generic GET helper for Graph API calls.
+ */
+const graphGet = async (endpoint, params = {}, token) => {
+  const qs = new URLSearchParams({
+    access_token: getToken(token),
+    ...params,
+  }).toString();
+
+  const url = `${BASE_URL}/${endpoint}?${qs}`;
+  const response = await fetch(url);
+  const data = await response.json();
+
+  if (!response.ok) {
+    const errMsg = data?.error?.message || `Graph API error on ${endpoint}`;
+    throw new Error(errMsg);
+  }
+
+  return data;
+};
+
+// ─── Instagram ─────────────────────────────────────────────────────────────────
+
+/**
+ * Send a text DM to an Instagram user.
+ * Uses the Instagram Messaging API (requires instagram_manage_messages permission).
+ *
+ * @param {string} recipientId  - Instagram-scoped user ID (IGSID).
+ * @param {string} message      - Text message to send.
+ */
+export const sendInstagramDM = async (recipientId, message) => {
+  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
+  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+
+  return graphPost(`${igAccountId}/messages`, {
+    recipient: { id: recipientId },
+    message: { text: message },
+  });
+};
+
+/**
+ * Send an image DM to an Instagram user.
+ *
+ * @param {string} recipientId  - Instagram-scoped user ID (IGSID).
+ * @param {string} imageUrl     - Publicly accessible image URL.
+ */
+export const sendInstagramImageDM = async (recipientId, imageUrl) => {
+  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
+  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+
+  return graphPost(`${igAccountId}/messages`, {
+    recipient: { id: recipientId },
+    message: {
+      attachment: {
+        type: 'image',
+        payload: { url: imageUrl, is_reusable: true },
+      },
+    },
+  });
+};
+
+/**
+ * Reply to a public Instagram comment.
+ *
+ * @param {string} commentId  - The Instagram comment ID to reply to.
+ * @param {string} message    - Reply text.
+ */
+export const replyToInstagramComment = async (commentId, message) => {
+  return graphPost(`${commentId}/replies`, { message });
+};
+
+// ─── Facebook ──────────────────────────────────────────────────────────────────
+
+/**
+ * Send a text DM via Facebook Messenger.
+ *
+ * @param {string} recipientId  - Facebook Page-scoped user ID (PSID).
+ * @param {string} message      - Text message to send.
+ */
+export const sendFacebookDM = async (recipientId, message) => {
+  return graphPost('me/messages', {
+    recipient: { id: recipientId },
+    message: { text: message },
+    messaging_type: 'RESPONSE',
+  });
+};
+
+/**
+ * Reply to a public Facebook comment.
+ *
+ * @param {string} commentId  - The Facebook comment ID to reply to.
+ * @param {string} message    - Reply text.
+ */
+export const replyToFacebookComment = async (commentId, message) => {
+  return graphPost(`${commentId}/comments`, { message });
+};
+
+/**
+ * Send a DM with an interactive Postback button (ManyChat-style).
+ * Accepts either a user ID string or a `{ comment_id }` recipient for Private Replies.
+ *
+ * @param {string|object} recipient   - User ID string or `{ comment_id: '...' }`
+ * @param {string} text               - Message body text
+ * @param {string} buttonText         - Label on the clickable button (max 20-80 chars)
+ * @param {string} payload            - Postback payload returned when user clicks
+ * @param {string} platform           - 'instagram' | 'facebook'
+ */
+export const sendButtonDM = async (
+  recipient,
+  text,
+  buttonText,
+  payload,
+  platform = 'instagram'
+) => {
+  const recipientObj =
+    typeof recipient === 'string' ? { id: recipient } : recipient;
+
+  const messagePayload = buttonText
+    ? {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text,
+            buttons: [
+              {
+                type: 'postback',
+                title: buttonText.slice(0, 20) === buttonText ? buttonText : buttonText.slice(0, 80),
+                payload,
+              },
+            ],
+          },
+        },
+      }
+    : { text };
+
+  if (platform === 'instagram') {
+    const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
+    if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+    return graphPost(`${igAccountId}/messages`, {
+      recipient: recipientObj,
+      message: messagePayload,
+    });
+  }
+
+  return graphPost('me/messages', {
+    recipient: recipientObj,
+    message: messagePayload,
+    messaging_type: 'RESPONSE',
+  });
+};
+
+// ─── Posts Listing ────────────────────────────────────────────────────────────
+
+/**
+ * Fetch recent Instagram media posts from the connected IG Business account.
+ * @param {number} limit
+ */
+export const getInstagramPosts = async (limit = 20) => {
+  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
+  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+
+  const data = await graphGet(`${igAccountId}/media`, {
+    fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
+    limit: String(limit),
+  });
+
+  return (data.data || []).map((p) => ({
+    postId: p.id,
+    platform: 'instagram',
+    caption: p.caption || '(Sin descripción)',
+    thumbnail: p.thumbnail_url || p.media_url || null,
+    permalink: p.permalink || null,
+    createdAt: p.timestamp,
+  }));
+};
+
+/**
+ * Fetch recent Facebook Page posts.
+ * @param {number} limit
+ */
+export const getFacebookPosts = async (limit = 20) => {
+  const data = await graphGet('me/posts', {
+    fields: 'id,message,full_picture,permalink_url,created_time',
+    limit: String(limit),
+  });
+
+  return (data.data || []).map((p) => ({
+    postId: p.id,
+    platform: 'facebook',
+    caption: p.message || '(Publicación sin texto)',
+    thumbnail: p.full_picture || null,
+    permalink: p.permalink_url || null,
+    createdAt: p.created_time,
+  }));
+};
+
+// ─── User Info ─────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch basic user profile info from Meta.
+ * Note: Available fields differ between Instagram and Facebook.
+ *
+ * @param {string} userId     - The Meta user ID.
+ * @param {string} platform   - 'instagram' | 'facebook'.
+ */
+export const getUserInfo = async (userId, platform = 'facebook') => {
+  try {
+    if (platform === 'instagram') {
+      // Instagram Basic Display / Messaging API — limited fields
+      return await graphGet(userId, { fields: 'name,profile_pic' });
+    } else {
+      // Facebook — richer profile
+      return await graphGet(userId, { fields: 'name,profile_pic,first_name,last_name' });
+    }
+  } catch {
+    // Non-critical — return a placeholder if the lookup fails
+    return { name: 'Unknown User', profile_pic: null };
+  }
+};

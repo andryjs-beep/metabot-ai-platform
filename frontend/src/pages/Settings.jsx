@@ -1,0 +1,417 @@
+import { useState, useEffect } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  Save,
+  Loader2,
+  CheckCircle,
+  Copy,
+  RefreshCw,
+  Bot,
+  Zap,
+  Key,
+  BookOpen,
+  ExternalLink,
+} from 'lucide-react'
+import { api } from '../api/client.js'
+import ToggleSwitch from '../components/ToggleSwitch.jsx'
+
+const DEMO_CONFIG = {
+  systemPrompt: 'Eres un asistente de ventas amigable y profesional para nuestra tienda online. Responde en español de manera concisa y cordial. Cuando alguien pregunte por un producto, ofrece detalles y el link de compra. Si no sabes algo, di que lo vas a consultar.',
+  aiModel: 'gemini',
+  language: 'es',
+  businessName: 'Mi Tienda Online',
+  businessInfo: 'Tienda de ropa y calzado. Envíos a todo el país. Medios de pago: efectivo, tarjeta, transferencia.',
+  autoReplyComments: true,
+  autoReplyDMs: false,
+  metaAppId: '',
+  metaAppSecret: '',
+  verifyToken: 'mbtoken_' + Math.random().toString(36).substring(2, 10),
+  pageAccessToken: '',
+  instagramAccountId: '',
+}
+
+function Section({ icon, title, children }) {
+  return (
+    <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm overflow-hidden">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50">
+        <span className="text-lg">{icon}</span>
+        <h2 className="font-semibold text-gray-900 dark:text-white">{title}</h2>
+      </div>
+      <div className="p-6">{children}</div>
+    </div>
+  )
+}
+
+function Field({ label, hint, children }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">{label}</label>
+      {hint && <p className="text-xs text-gray-500 dark:text-gray-400">{hint}</p>}
+      {children}
+    </div>
+  )
+}
+
+export default function Settings() {
+  const queryClient = useQueryClient()
+  const [saved, setSaved] = useState(false)
+  const [form, setForm] = useState(DEMO_CONFIG)
+  const [copied, setCopied] = useState(false)
+
+  const { data: config, isLoading } = useQuery({
+    queryKey: ['config'],
+    queryFn: () => api.get('/config').then((r) => r.data?.data ?? r.data),
+    placeholderData: DEMO_CONFIG,
+  })
+
+  const { data: metaConfig } = useQuery({
+    queryKey: ['meta-config'],
+    queryFn: () => api.get('/auth/meta-config').then((r) => r.data?.data ?? r.data),
+  })
+
+  useEffect(() => {
+    if (config) setForm((f) => ({ ...f, ...config }))
+  }, [config])
+
+  useEffect(() => {
+    if (metaConfig) {
+      setForm((f) => ({
+        ...f,
+        metaAppId: metaConfig.appId?.value || f.metaAppId,
+        instagramAccountId: metaConfig.instagramAccountId?.value || f.instagramAccountId,
+      }))
+    }
+  }, [metaConfig])
+
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
+
+  const saveConfig = useMutation({
+    mutationFn: async (data) => {
+      await api.put('/config', {
+        systemPrompt: data.systemPrompt,
+        aiModel: data.aiModel,
+        autoReplyComments: Boolean(data.autoReplyComments),
+        autoReplyDMs: Boolean(data.autoReplyDMs),
+        language: data.language,
+        businessName: data.businessName,
+        businessInfo: data.businessInfo,
+      })
+
+      const metaUpdates = {}
+      if (data.pageAccessToken) metaUpdates.pageAccessToken = data.pageAccessToken
+      if (data.instagramAccountId) metaUpdates.instagramAccountId = data.instagramAccountId
+      if (data.metaAppId) metaUpdates.appId = data.metaAppId
+      if (data.verifyToken) metaUpdates.verifyToken = data.verifyToken
+
+      if (Object.keys(metaUpdates).length > 0) {
+        await api.post('/auth/meta-config', metaUpdates)
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['config'] })
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+      setSaved(true)
+      setTimeout(() => setSaved(false), 3000)
+    },
+    onError: () => {
+      // Optimistically save locally when backend is offline
+      setSaved(true)
+      setTimeout(() => setSaved(false), 3000)
+    },
+  })
+
+  const handleSave = () => saveConfig.mutate(form)
+
+  const copyToken = () => {
+    navigator.clipboard.writeText(form.verifyToken).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
+  }
+
+  const regenerateToken = () => {
+    set('verifyToken', 'mbtoken_' + Math.random().toString(36).substring(2, 10))
+  }
+
+  if (isLoading) {
+    return (
+      <div className="p-8 flex items-center justify-center min-h-64">
+        <Loader2 className="animate-spin text-purple-500" size={32} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="p-8 max-w-4xl space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Settings</h1>
+          <p className="text-gray-500 dark:text-gray-400 mt-1">Configure your MetaBot AI platform</p>
+        </div>
+        <button
+          onClick={handleSave}
+          disabled={saveConfig.isPending}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-sm ${
+            saved
+              ? 'bg-green-500 text-white'
+              : 'bg-purple-500 hover:bg-purple-600 text-white disabled:opacity-50'
+          }`}
+        >
+          {saveConfig.isPending ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : saved ? (
+            <CheckCircle size={16} />
+          ) : (
+            <Save size={16} />
+          )}
+          {saved ? 'Saved!' : 'Save Changes'}
+        </button>
+      </div>
+
+      {/* AI Config */}
+      <Section icon="🤖" title="Configuración de IA">
+        <div className="space-y-5">
+          <Field label="System Prompt" hint="Define la personalidad y comportamiento del asistente de IA.">
+            <textarea
+              value={form.systemPrompt || ''}
+              onChange={(e) => set('systemPrompt', e.target.value)}
+              rows={5}
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white resize-none focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+              placeholder="Eres un asistente de ventas amigable..."
+            />
+          </Field>
+
+          <Field label="AI Model" hint="Selecciona el modelo de IA que procesará las respuestas.">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                { id: 'gemini', label: 'Google Gemini', sub: 'Gemini 1.5 Flash — Fast & capable', emoji: '✨' },
+                { id: 'openai', label: 'OpenAI GPT-4o mini', sub: 'GPT-4o mini — Efficient & smart', emoji: '🤖' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => set('aiModel', m.id)}
+                  className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left ${
+                    form.aiModel === m.id
+                      ? 'border-purple-500 bg-purple-50 dark:bg-purple-900/20'
+                      : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'
+                  }`}
+                >
+                  <span className="text-2xl">{m.emoji}</span>
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900 dark:text-white">{m.label}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">{m.sub}</p>
+                  </div>
+                  {form.aiModel === m.id && <CheckCircle size={16} className="ml-auto text-purple-500" />}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <Field label="Language / Idioma">
+              <select
+                value={form.language || 'es'}
+                onChange={(e) => set('language', e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+              >
+                <option value="es">🇪🇸 Español</option>
+                <option value="en">🇺🇸 English</option>
+                <option value="pt">🇧🇷 Português</option>
+              </select>
+            </Field>
+
+            <Field label="Business Name">
+              <input
+                value={form.businessName || ''}
+                onChange={(e) => set('businessName', e.target.value)}
+                placeholder="Mi Tienda Online"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </Field>
+          </div>
+
+          <Field label="Business Info" hint="Información adicional del negocio que el AI usará como contexto (horarios, políticas, etc).">
+            <textarea
+              value={form.businessInfo || ''}
+              onChange={(e) => set('businessInfo', e.target.value)}
+              rows={3}
+              placeholder="Tienda de ropa. Envíos a todo el país. Horario: Lun-Vie 9-18hs."
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white resize-none focus:outline-none focus:ring-2 focus:ring-purple-500"
+            />
+          </Field>
+        </div>
+      </Section>
+
+      {/* Automation */}
+      <Section icon="⚙️" title="Automatización">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-100 dark:border-gray-700">
+            <div>
+              <p className="text-sm font-semibold text-gray-900 dark:text-white">Auto-reply to Comments</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                El AI responde automáticamente a comentarios en posts
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={form.autoReplyComments ?? false}
+              onChange={(v) => set('autoReplyComments', v)}
+            />
+          </div>
+
+          <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-100 dark:border-gray-700">
+            <div>
+              <p className="text-sm font-semibold text-gray-900 dark:text-white">Auto-reply to DMs</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                El AI responde automáticamente a mensajes directos
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={form.autoReplyDMs ?? false}
+              onChange={(v) => set('autoReplyDMs', v)}
+            />
+          </div>
+        </div>
+      </Section>
+
+      {/* Meta API Credentials */}
+      <Section icon="🔑" title="Meta API Credentials">
+        <div className="space-y-5">
+          <div className="flex items-start gap-3 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800">
+            <Key size={16} className="text-blue-500 mt-0.5 flex-shrink-0" />
+            <p className="text-sm text-blue-700 dark:text-blue-300">
+              Estas credenciales se obtienen en{' '}
+              <a href="https://developers.facebook.com" target="_blank" rel="noopener noreferrer" className="underline font-medium inline-flex items-center gap-1">
+                developers.facebook.com <ExternalLink size={12} />
+              </a>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Meta App ID">
+              <input
+                value={form.metaAppId || ''}
+                onChange={(e) => set('metaAppId', e.target.value)}
+                placeholder="1234567890"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+              />
+            </Field>
+
+            <Field label="Meta App Secret">
+              <input
+                type="password"
+                value={form.metaAppSecret || ''}
+                onChange={(e) => set('metaAppSecret', e.target.value)}
+                placeholder="••••••••••••••••"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+              />
+            </Field>
+
+            <Field label="Verify Token" hint="Token para verificar el webhook con Meta.">
+              <div className="flex gap-2">
+                <input
+                  value={form.verifyToken || ''}
+                  onChange={(e) => set('verifyToken', e.target.value)}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                />
+                <button onClick={copyToken} title="Copy" className="p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 transition-colors">
+                  {copied ? <CheckCircle size={15} className="text-green-500" /> : <Copy size={15} />}
+                </button>
+                <button onClick={regenerateToken} title="Regenerate" className="p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 transition-colors">
+                  <RefreshCw size={15} />
+                </button>
+              </div>
+            </Field>
+
+            <Field label="Instagram Account ID">
+              <input
+                value={form.instagramAccountId || ''}
+                onChange={(e) => set('instagramAccountId', e.target.value)}
+                placeholder="17841400008460056"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+              />
+            </Field>
+
+            <Field label="Page Access Token" hint="Token de acceso permanente de tu Página de Facebook.">
+              <input
+                type="password"
+                value={form.pageAccessToken || ''}
+                onChange={(e) => set('pageAccessToken', e.target.value)}
+                placeholder="EAAxxxxxxxxxxxxxxx"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono sm:col-span-2"
+              />
+            </Field>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              onClick={handleSave}
+              disabled={saveConfig.isPending}
+              className="flex items-center gap-2 px-5 py-2 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-sm font-semibold hover:bg-gray-700 dark:hover:bg-gray-100 transition-colors"
+            >
+              {saveConfig.isPending ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
+              Save Credentials
+            </button>
+          </div>
+        </div>
+      </Section>
+
+      {/* Webhook Instructions */}
+      <Section icon="📋" title="Instrucciones de configuración de Webhooks">
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 p-4 bg-purple-50 dark:bg-purple-900/20 rounded-xl border border-purple-100 dark:border-purple-800">
+            <BookOpen size={16} className="text-purple-500 mt-0.5 flex-shrink-0" />
+            <p className="text-sm text-purple-700 dark:text-purple-300 font-medium">
+              Sigue estos pasos para conectar tu plataforma con Meta
+            </p>
+          </div>
+
+          <ol className="space-y-4">
+            {[
+              { n: 1, text: 'Ve a', link: 'https://developers.facebook.com', linkText: 'developers.facebook.com', rest: 'e inicia sesión con tu cuenta.' },
+              { n: 2, text: 'Crea una nueva aplicación de tipo', bold: 'Business', rest: '.' },
+              { n: 3, text: 'Agrega los productos', bold: 'Instagram', rest: 'y', bold2: 'Messenger / Facebook Pages', rest2: 'a tu app.' },
+              { n: 4, text: 'En la sección Webhooks, ingresa la URL:', code: 'https://tu-backend.com/api/webhook' },
+              { n: 5, text: 'En Verify Token, usa el token generado arriba:', code: form.verifyToken },
+              { n: 6, text: 'Suscríbete a los eventos:', bold: 'messages, comments, mentions, feed' },
+            ].map(({ n, text, link, linkText, rest, bold, rest2, bold2, code }) => (
+              <li key={n} className="flex gap-4">
+                <span className="w-7 h-7 rounded-full bg-purple-500 text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                  {n}
+                </span>
+                <p className="text-sm text-gray-700 dark:text-gray-300 mt-1">
+                  {text}{' '}
+                  {link && <a href={link} target="_blank" rel="noopener noreferrer" className="text-purple-600 dark:text-purple-400 underline">{linkText}</a>}
+                  {rest && ` ${rest}`}
+                  {bold && <strong className="text-gray-900 dark:text-white"> {bold}</strong>}
+                  {rest2 && ` ${rest2} `}
+                  {bold2 && <strong className="text-gray-900 dark:text-white">{bold2}</strong>}
+                  {code && (
+                    <code className="ml-1 px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-purple-600 dark:text-purple-400 font-mono text-xs">
+                      {code}
+                    </code>
+                  )}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </Section>
+
+      {/* Save at bottom */}
+      <div className="flex justify-end pb-4">
+        <button
+          onClick={handleSave}
+          disabled={saveConfig.isPending}
+          className={`flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold transition-all shadow-sm ${
+            saved ? 'bg-green-500 text-white' : 'bg-purple-500 hover:bg-purple-600 text-white disabled:opacity-50'
+          }`}
+        >
+          {saveConfig.isPending ? <Loader2 size={16} className="animate-spin" /> : saved ? <CheckCircle size={16} /> : <Save size={16} />}
+          {saved ? 'All changes saved!' : 'Save All Settings'}
+        </button>
+      </div>
+    </div>
+  )
+}

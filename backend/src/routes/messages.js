@@ -1,0 +1,210 @@
+/**
+ * src/routes/messages.js
+ * Conversation (DM thread) management.
+ *
+ * GET    /api/messages/conversations             → List all conversations
+ * GET    /api/messages/conversations/:id         → Full conversation + history
+ * POST   /api/messages/conversations/:id/reply   → Send manual reply
+ * POST   /api/messages/conversations/:id/ai-suggest → AI suggestion
+ * POST   /api/messages/conversations/:id/catalog → Send catalog to user
+ * DELETE /api/messages/conversations/:id         → Close / delete conversation
+ */
+
+import { Router } from 'express';
+import { body, validationResult } from 'express-validator';
+import Conversation from '../models/Conversation.js';
+import Product from '../models/Product.js';
+import { generateAIResponse } from '../services/aiService.js';
+import { sendInstagramDM, sendFacebookDM } from '../services/metaApi.js';
+
+const router = Router();
+
+const validate = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(422).json({ success: false, errors: errors.array() });
+  }
+  next();
+};
+
+/**
+ * Send a text reply to a user based on the conversation's platform.
+ */
+const sendReply = async (conversation, text) => {
+  if (conversation.platform === 'instagram') {
+    return sendInstagramDM(conversation.userId, text);
+  }
+  return sendFacebookDM(conversation.userId, text);
+};
+
+// ─── GET /conversations ────────────────────────────────────────────────────────
+router.get('/conversations', async (req, res, next) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
+
+    const filter = {};
+    if (req.query.platform) filter.platform = req.query.platform;
+    if (req.query.isOpen !== undefined) filter.isOpen = req.query.isOpen === 'true';
+
+    const [conversations, total] = await Promise.all([
+      Conversation.find(filter, '-messages') // exclude full history for list view
+        .sort({ lastActivity: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Conversation.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: conversations,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── GET /conversations/:id ───────────────────────────────────────────────────
+router.get('/conversations/:id', async (req, res, next) => {
+  try {
+    const conversation = await Conversation.findById(req.params.id).lean();
+    if (!conversation) {
+      return res.status(404).json({ success: false, error: 'Conversation not found' });
+    }
+    res.json({ success: true, data: conversation });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /conversations/:id/reply — Manual Reply ─────────────────────────────
+router.post(
+  '/conversations/:id/reply',
+  [body('message').trim().notEmpty().withMessage('Message is required')],
+  validate,
+  async (req, res, next) => {
+    try {
+      const conversation = await Conversation.findById(req.params.id);
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
+
+      const { message } = req.body;
+
+      // Send to Meta
+      await sendReply(conversation, message);
+
+      // Persist in history
+      conversation.messages.push({
+        role: 'assistant',
+        content: message,
+        timestamp: new Date(),
+      });
+      conversation.lastActivity = new Date();
+      await conversation.save();
+
+      res.json({ success: true, data: conversation });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── POST /conversations/:id/ai-suggest — AI Suggestion ──────────────────────
+router.post('/conversations/:id/ai-suggest', async (req, res, next) => {
+  try {
+    const conversation = await Conversation.findById(req.params.id).lean();
+    if (!conversation) {
+      return res.status(404).json({ success: false, error: 'Conversation not found' });
+    }
+
+    // Last user message
+    const lastUserMsg = [...conversation.messages]
+      .reverse()
+      .find((m) => m.role === 'user');
+
+    if (!lastUserMsg) {
+      return res.status(400).json({ success: false, error: 'No user message found in conversation' });
+    }
+
+    // Build history excluding the last message
+    const history = conversation.messages
+      .slice(0, -1)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const { reply, modelUsed } = await generateAIResponse(
+      lastUserMsg.content,
+      history
+    );
+
+    res.json({ success: true, data: { suggestion: reply, modelUsed } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /conversations/:id/catalog — Send Catalog ──────────────────────────
+router.post('/conversations/:id/catalog', async (req, res, next) => {
+  try {
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).json({ success: false, error: 'Conversation not found' });
+    }
+
+    const products = await Product.find({ isActive: true }).lean();
+    if (!products.length) {
+      return res.status(400).json({ success: false, error: 'No active products in catalog' });
+    }
+
+    const lines = products.map((p, i) => {
+      let line = `${i + 1}. *${p.name}*`;
+      if (p.description) line += ` — ${p.description}`;
+      if (p.price) line += ` | Precio: ${p.price} ${p.currency}`;
+      if (p.link) line += ` | Más info: ${p.link}`;
+      return line;
+    });
+
+    const catalogText = `📦 *Nuestro Catálogo:*\n\n${lines.join('\n')}\n\n¿Te gustaría más información sobre algún producto?`;
+
+    await sendReply(conversation, catalogText);
+
+    conversation.messages.push({
+      role: 'assistant',
+      content: catalogText,
+      timestamp: new Date(),
+    });
+    conversation.lastActivity = new Date();
+    await conversation.save();
+
+    res.json({ success: true, message: 'Catalog sent', data: conversation });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── DELETE /conversations/:id — Close/Delete ─────────────────────────────────
+router.delete('/conversations/:id', async (req, res, next) => {
+  try {
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).json({ success: false, error: 'Conversation not found' });
+    }
+
+    // Soft-close by default; pass ?hard=true to fully delete
+    if (req.query.hard === 'true') {
+      await conversation.deleteOne();
+      return res.json({ success: true, message: 'Conversation deleted' });
+    }
+
+    conversation.isOpen = false;
+    await conversation.save();
+    res.json({ success: true, message: 'Conversation closed', data: conversation });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

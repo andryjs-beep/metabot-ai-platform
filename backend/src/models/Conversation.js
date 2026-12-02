@@ -1,0 +1,93 @@
+/**
+ * src/models/Conversation.js
+ * Stores full DM conversation threads per user per platform.
+ * Each message in the history carries role, content, and optional media.
+ */
+
+import mongoose from 'mongoose';
+
+// Sub-schema for individual messages within a conversation
+const messageSchema = new mongoose.Schema(
+  {
+    // 'user' | 'assistant'
+    role: {
+      type: String,
+      enum: ['user', 'assistant'],
+      required: true,
+    },
+    content: {
+      type: String,
+      default: '',
+    },
+    // Optional: URL to an image/video sent in this message
+    mediaUrl: {
+      type: String,
+      default: null,
+    },
+    timestamp: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false } // no need for sub-document IDs
+);
+
+const conversationSchema = new mongoose.Schema(
+  {
+    platform: {
+      type: String,
+      enum: ['instagram', 'facebook', 'whatsapp'],
+      required: true,
+    },
+
+    // Meta's user ID (the sender's PSID or IGSID)
+    userId: {
+      type: String,
+      required: true,
+      index: true,
+    },
+
+    // Display name pulled from Meta profile
+    userName: {
+      type: String,
+      default: 'Unknown User',
+    },
+
+    // Profile picture URL (may be fetched from Meta)
+    userProfilePic: {
+      type: String,
+      default: null,
+    },
+
+    // Full message history (kept for AI context window)
+    messages: [messageSchema],
+
+    // Date of the most recent message (for sorting inboxes)
+    lastActivity: {
+      type: Date,
+      default: Date.now,
+      index: true,
+    },
+
+    // Whether the conversation is still active / open in the inbox
+    isOpen: {
+      type: Boolean,
+      default: true,
+    },
+
+    // Arbitrary extra data (e.g., postId that triggered the DM)
+    metadata: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Compound index to quickly find a user's conversation on a platform
+conversationSchema.index({ platform: 1, userId: 1 }, { unique: true });
+
+const Conversation = mongoose.model('Conversation', conversationSchema);
+export default Conversation;

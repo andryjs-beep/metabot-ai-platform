@@ -1,0 +1,347 @@
+import { useState, useRef, useEffect } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  Search,
+  Send,
+  Bot,
+  ShoppingBag,
+  X,
+  Loader2,
+  MessageCircle,
+} from 'lucide-react'
+import { api } from '../api/client.js'
+import PlatformBadge from '../components/PlatformBadge.jsx'
+import Modal from '../components/Modal.jsx'
+
+const DEMO_CONVERSATIONS = [
+  {
+    id: '1',
+    platform: 'instagram',
+    userName: 'Maria Garcia',
+    lastMessage: '¿Tienen disponible en talla M?',
+    lastTime: '2m ago',
+    unread: 2,
+    messages: [
+      { id: 'm1', from: 'user', text: 'Hola! vi su publicación', time: '10:30' },
+      { id: 'm2', from: 'bot', text: '¡Hola! ¿En qué puedo ayudarte? 😊', time: '10:30' },
+      { id: 'm3', from: 'user', text: '¿Tienen disponible en talla M?', time: '10:32' },
+    ],
+  },
+  {
+    id: '2',
+    platform: 'facebook',
+    userName: 'Carlos Ruiz',
+    lastMessage: '¿Cuánto tarda el envío?',
+    lastTime: '15m ago',
+    unread: 0,
+    messages: [
+      { id: 'm1', from: 'user', text: 'Buenos días', time: '09:00' },
+      { id: 'm2', from: 'bot', text: '¡Buenos días! ¿Cómo puedo ayudarte hoy?', time: '09:00' },
+      { id: 'm3', from: 'user', text: '¿Cuánto tarda el envío?', time: '09:05' },
+      { id: 'm4', from: 'bot', text: 'Nuestros envíos tardan 3-5 días hábiles a todo el país. 📦', time: '09:05' },
+    ],
+  },
+  {
+    id: '3',
+    platform: 'instagram',
+    userName: 'Laura Martinez',
+    lastMessage: 'Perfecto, muchas gracias!',
+    lastTime: '1h ago',
+    unread: 0,
+    messages: [
+      { id: 'm1', from: 'user', text: '¿Tienen en color rojo?', time: '08:00' },
+      { id: 'm2', from: 'bot', text: 'Sí, tenemos en rojo! Aquí el link: tienda.com/rojo', time: '08:01' },
+      { id: 'm3', from: 'user', text: 'Perfecto, muchas gracias!', time: '08:05' },
+    ],
+  },
+  {
+    id: '4',
+    platform: 'facebook',
+    userName: 'Pedro Vega',
+    lastMessage: 'Ok, lo voy a pensar',
+    lastTime: '3h ago',
+    unread: 0,
+    messages: [
+      { id: 'm1', from: 'user', text: '¿Aceptan pagos en cuotas?', time: '06:00' },
+      { id: 'm2', from: 'bot', text: 'Sí, aceptamos hasta 12 cuotas sin interés con todas las tarjetas. 💳', time: '06:01' },
+      { id: 'm3', from: 'user', text: 'Ok, lo voy a pensar', time: '06:10' },
+    ],
+  },
+]
+
+const DEMO_PRODUCTS = [
+  { id: 'p1', name: 'Remera Clásica', price: 2500, currency: 'ARS', category: 'Ropa', link: 'tienda.com/remera' },
+  { id: 'p2', name: 'Jean Slim', price: 5500, currency: 'ARS', category: 'Ropa', link: 'tienda.com/jean' },
+  { id: 'p3', name: 'Zapatillas Urbanas', price: 12000, currency: 'ARS', category: 'Calzado', link: 'tienda.com/zapatillas' },
+]
+
+export default function Messages() {
+  const [selectedId, setSelectedId] = useState('1')
+  const [search, setSearch] = useState('')
+  const [inputText, setInputText] = useState('')
+  const [suggesting, setSuggesting] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [showCatalog, setShowCatalog] = useState(false)
+  const [localMessages, setLocalMessages] = useState({})
+  const messagesEndRef = useRef(null)
+
+  const { data: conversations } = useQuery({
+    queryKey: ['conversations'],
+    queryFn: () => api.get('/messages/conversations').then((r) => r.data?.data ?? r.data),
+    placeholderData: DEMO_CONVERSATIONS,
+  })
+
+  const { data: catalogData } = useQuery({
+    queryKey: ['catalog'],
+    queryFn: () => api.get('/catalog').then((r) => r.data?.data ?? r.data),
+    placeholderData: DEMO_PRODUCTS,
+  })
+
+  const list = Array.isArray(conversations) ? conversations : DEMO_CONVERSATIONS
+  const productsList = Array.isArray(catalogData) ? catalogData : DEMO_PRODUCTS
+  const filtered = list.filter((c) =>
+    (c.userName || 'Usuario').toLowerCase().includes(search.toLowerCase())
+  )
+  const selected = list.find((c) => (c._id || c.id) === selectedId) || list[0]
+  const activeId = selected?._id || selected?.id || selectedId
+
+  const { data: activeConversation } = useQuery({
+    queryKey: ['conversation', activeId],
+    queryFn: () => api.get(`/messages/conversations/${activeId}`).then((r) => r.data?.data ?? r.data),
+    enabled: Boolean(activeId && !['1', '2', '3', '4'].includes(activeId)),
+  })
+
+  const rawMessages = localMessages[activeId] || activeConversation?.messages || selected?.messages || []
+  const messages = rawMessages.map((m, idx) => ({
+    id: m._id || m.id || `msg_${idx}`,
+    from: m.from || (m.role === 'assistant' ? 'bot' : 'user'),
+    text: m.text || m.content || '',
+    time: m.time || (m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''),
+  }))
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length])
+
+  const handleSuggest = async () => {
+    setSuggesting(true)
+    try {
+      const res = await api.post(`/messages/conversations/${activeId}/ai-suggest`)
+      setInputText(res.data?.data?.suggestion || res.data?.suggestion || '¡Hola! ¿En qué te puedo ayudar hoy? 😊')
+    } catch {
+      setInputText('¡Hola! ¿En qué te puedo ayudar hoy? 😊')
+    } finally {
+      setSuggesting(false)
+    }
+  }
+
+  const handleSend = async () => {
+    if (!inputText.trim()) return
+    const newMsg = { id: `m${Date.now()}`, from: 'bot', text: inputText, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    setLocalMessages((prev) => ({
+      ...prev,
+      [activeId]: [...(prev[activeId] || activeConversation?.messages || selected?.messages || []), newMsg],
+    }))
+    const text = inputText
+    setInputText('')
+    setSending(true)
+    try {
+      await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
+    } catch { /* optimistic already applied */ } finally {
+      setSending(false)
+    }
+  }
+
+  const handleSendProduct = async (product) => {
+    const text = `📦 ${product.name} - $${Number(product.price || 0).toLocaleString()} ${product.currency || 'USD'}${product.link ? `\n🔗 ${product.link}` : ''}`
+    const newMsg = { id: `m${Date.now()}`, from: 'bot', text, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    setLocalMessages((prev) => ({
+      ...prev,
+      [activeId]: [...(prev[activeId] || activeConversation?.messages || selected?.messages || []), newMsg],
+    }))
+    setShowCatalog(false)
+    try {
+      await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
+    } catch { /* optimistic */ }
+  }
+
+  const handleSendFullCatalog = async () => {
+    setShowCatalog(false)
+    try {
+      await api.post(`/messages/conversations/${activeId}/catalog`)
+    } catch { /* fallback */ }
+  }
+
+  return (
+    <div className="flex h-full">
+      {/* Left panel: conversation list */}
+      <div className="w-80 flex-shrink-0 border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col">
+        <div className="p-4 border-b border-gray-100 dark:border-gray-800">
+          <h2 className="text-lg font-bold text-gray-900 dark:text-white mb-3">Messages</h2>
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search conversations..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            />
+          </div>
+        </div>
+
+        <ul className="flex-1 overflow-y-auto divide-y divide-gray-50 dark:divide-gray-800">
+          {filtered.map((conv) => {
+            const convId = conv._id || conv.id
+            const userName = conv.userName || 'Usuario'
+            const lastTime = conv.lastTime || (conv.lastActivity ? new Date(conv.lastActivity).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+            return (
+              <li key={convId}>
+                <button
+                  onClick={() => setSelectedId(convId)}
+                  className={`w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors ${
+                    activeId === convId
+                      ? 'bg-purple-50 dark:bg-purple-900/20'
+                      : 'hover:bg-gray-50 dark:hover:bg-gray-800'
+                  }`}
+                >
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
+                    {userName[0]}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-gray-900 dark:text-white truncate">{userName}</span>
+                      <span className="text-xs text-gray-400 ml-2 flex-shrink-0">{lastTime}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <PlatformBadge platform={conv.platform} size="xs" />
+                      <span className="text-xs text-gray-500 dark:text-gray-400 truncate">{conv.lastMessage || 'Conversación activa'}</span>
+                    </div>
+                  </div>
+                  {conv.unread > 0 && (
+                    <span className="ml-1 w-5 h-5 rounded-full bg-purple-500 text-white text-xs flex items-center justify-center font-bold flex-shrink-0">
+                      {conv.unread}
+                    </span>
+                  )}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+
+      {/* Right panel: conversation view */}
+      {selected ? (
+        <div className="flex-1 flex flex-col bg-gray-50 dark:bg-gray-950">
+          {/* Header */}
+          <div className="flex items-center gap-4 px-6 py-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 shadow-sm">
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-white font-bold">
+              {selected.userName[0]}
+            </div>
+            <div>
+              <p className="font-semibold text-gray-900 dark:text-white">{selected.userName}</p>
+              <div className="flex items-center gap-2">
+                <PlatformBadge platform={selected.platform} />
+                <span className="text-xs text-green-500 font-medium">● Online</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Messages */}
+          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+            {messages.map((msg) => (
+              <div key={msg.id} className={`flex ${msg.from === 'bot' ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`max-w-sm px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+                    msg.from === 'bot'
+                      ? 'bg-purple-500 text-white rounded-br-sm'
+                      : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-100 dark:border-gray-700 rounded-bl-sm'
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className={`text-xs mt-1 ${msg.from === 'bot' ? 'text-purple-200' : 'text-gray-400'}`}>
+                    {msg.time}
+                  </p>
+                </div>
+              </div>
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Input area */}
+          <div className="px-6 py-4 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800">
+            <div className="flex gap-2 mb-3">
+              <button
+                onClick={handleSuggest}
+                disabled={suggesting}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-50 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400 text-xs font-medium hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors"
+              >
+                {suggesting ? <Loader2 size={12} className="animate-spin" /> : <Bot size={12} />}
+                AI Suggest
+              </button>
+              <button
+                onClick={() => setShowCatalog(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-xs font-medium hover:bg-orange-100 dark:hover:bg-orange-900/40 transition-colors"
+              >
+                <ShoppingBag size={12} />
+                Send Catalog
+              </button>
+            </div>
+            <div className="flex gap-3">
+              <textarea
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
+                placeholder="Type a message… (Enter to send)"
+                rows={2}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+              <button
+                onClick={handleSend}
+                disabled={sending || !inputText.trim()}
+                className="px-4 rounded-xl bg-purple-500 text-white hover:bg-purple-600 transition-colors disabled:opacity-40 flex items-center justify-center"
+              >
+                {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 flex flex-col items-center justify-center text-gray-400">
+          <MessageCircle size={48} className="mb-3 opacity-30" />
+          <p className="text-sm">Select a conversation to start</p>
+        </div>
+      )}
+
+      {/* Catalog modal */}
+      {showCatalog && (
+        <Modal title="Send a Product" onClose={() => setShowCatalog(false)}>
+          <div className="space-y-3">
+            <button
+              onClick={handleSendFullCatalog}
+              className="w-full py-2.5 rounded-xl bg-orange-500 text-white text-xs font-semibold hover:bg-orange-600 transition-colors flex items-center justify-center gap-2"
+            >
+              <ShoppingBag size={14} />
+              Enviar Catálogo Completo
+            </button>
+            {productsList.map((p) => (
+              <div key={p._id || p.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-100 dark:border-gray-800 hover:border-purple-300 dark:hover:border-purple-700 transition-colors">
+                <div>
+                  <p className="font-semibold text-gray-900 dark:text-white text-sm">{p.name}</p>
+                  <p className="text-xs text-gray-500">{p.category} · ${Number(p.price || 0).toLocaleString()} {p.currency}</p>
+                </div>
+                <button
+                  onClick={() => handleSendProduct(p)}
+                  className="px-3 py-1.5 rounded-lg bg-purple-500 text-white text-xs font-medium hover:bg-purple-600 transition-colors flex items-center gap-1.5"
+                >
+                  <Send size={12} />
+                  Send
+                </button>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
