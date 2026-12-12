@@ -428,7 +428,23 @@ router.get('/meta/callback', async (req, res) => {
       );
     }
 
-    const pages = (pagesData.data || []).map((page) => ({
+    let rawPages = pagesData.data || [];
+
+    // Fallback: retry /me/accounts without instagram_business_account in case IG fields blocked the query
+    if (rawPages.length === 0) {
+      const basicParams = new URLSearchParams({
+        fields: 'id,name,access_token',
+        limit: '100',
+        access_token: userAccessToken,
+      });
+      const basicRes = await fetch(`${GRAPH_BASE_URL}/me/accounts?${basicParams}`);
+      const basicData = await basicRes.json();
+      if (basicRes.ok && Array.isArray(basicData.data)) {
+        rawPages = basicData.data;
+      }
+    }
+
+    const pages = rawPages.map((page) => ({
       pageId: page.id,
       pageName: page.name || 'Facebook Page',
       pageAccessToken: page.access_token || '',
@@ -437,8 +453,26 @@ router.get('/meta/callback', async (req, res) => {
     }));
 
     if (pages.length === 0) {
+      let permSummary = '';
+      try {
+        const permRes = await fetch(
+          `${GRAPH_BASE_URL}/me/permissions?access_token=${encodeURIComponent(userAccessToken)}`
+        );
+        const permData = await permRes.json();
+        const granted = (permData.data || [])
+          .filter((p) => p.status === 'granted')
+          .map((p) => p.permission);
+        const declined = (permData.data || [])
+          .filter((p) => p.status !== 'granted')
+          .map((p) => p.permission);
+        permSummary = ` (Permisos otorgados: ${granted.join(', ') || 'ninguno'}${
+          declined.length ? ` | Denegados: ${declined.join(', ')}` : ''
+        })`;
+      } catch {
+        // ignore diagnostic error
+      }
       return redirectWithError(
-        'No se encontraron Fanpages en tu cuenta. Asegúrate de marcar al menos una Página al iniciar sesión.'
+        `No se encontraron Fanpages en tu cuenta. Asegúrate de marcar al menos una Página al iniciar sesión.${permSummary}`
       );
     }
 
