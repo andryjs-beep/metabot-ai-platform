@@ -7,6 +7,8 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import morgan from 'morgan';
 import mongoose from 'mongoose';
 
@@ -39,6 +41,49 @@ const connectDB = async () => {
 
 // ─── Middleware ────────────────────────────────────────────────────────────────
 
+// Security HTTP headers (HSTS, X-Frame-Options, X-Content-Type-Options, etc.)
+app.use(helmet());
+
+// Strip MongoDB operator keys ($gt, $ne, etc.) to prevent NoSQL injection
+const sanitizeObject = (obj) => {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(sanitizeObject);
+  for (const key of Object.keys(obj)) {
+    if (key.startsWith('$') || key.includes('.')) {
+      delete obj[key];
+    } else {
+      obj[key] = sanitizeObject(obj[key]);
+    }
+  }
+  return obj;
+};
+app.use((req, _res, next) => {
+  if (req.body) sanitizeObject(req.body);
+  if (req.query) sanitizeObject(req.query);
+  next();
+});
+
+// Rate limiting: protect against brute-force & DoS
+const globalApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Demasiadas peticiones. Intenta de nuevo en unos minutos.' },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Demasiados intentos de acceso. Espera 15 minutos.' },
+});
+
+app.use('/api/', globalApiLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+
 // CORS — allow requests from the configured frontend origin(s)
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
   .split(',')
@@ -66,9 +111,16 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// Parse JSON bodies (Meta webhook sends JSON)
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+// Parse JSON bodies (capture rawBody for Meta webhook HMAC-SHA256 verification)
+app.use(
+  express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ─── Health Check ──────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {

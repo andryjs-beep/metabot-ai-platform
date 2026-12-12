@@ -6,8 +6,13 @@
 
 import crypto from 'crypto';
 
-const getJwtSecret = () =>
-  process.env.JWT_SECRET || 'metabot_dev_jwt_secret_change_in_production';
+const getJwtSecret = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production environment');
+  }
+  return 'metabot_dev_jwt_secret_change_in_production';
+};
 
 export const hashPassword = (password) => {
   const salt = crypto.randomBytes(16).toString('hex');

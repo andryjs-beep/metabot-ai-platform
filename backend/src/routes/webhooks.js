@@ -9,6 +9,7 @@
  * We respond immediately and process events asynchronously.
  */
 
+import crypto from 'crypto';
 import { Router } from 'express';
 import BotConfig from '../models/BotConfig.js';
 import { runWithTenant } from '../utils/tenantContext.js';
@@ -38,7 +39,24 @@ router.get('/', (req, res) => {
 });
 
 // ─── POST /api/webhook — Incoming Events ──────────────────────────────────────
+const verifyMetaSignature = (req) => {
+  const appSecret = process.env.META_APP_SECRET;
+  if (!appSecret) return true; // Skip only if META_APP_SECRET is not configured on server
+  const signature = req.headers['x-hub-signature-256'];
+  if (!signature || typeof signature !== 'string' || !req.rawBody) return false;
+  const expected =
+    'sha256=' + crypto.createHmac('sha256', appSecret).update(req.rawBody).digest('hex');
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expected);
+  return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+};
+
 router.post('/', (req, res) => {
+  if (!verifyMetaSignature(req)) {
+    console.warn('⚠️  Rejected webhook with invalid X-Hub-Signature-256');
+    return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
+  }
+
   const body = req.body;
 
   // Always acknowledge immediately so Meta doesn't retry

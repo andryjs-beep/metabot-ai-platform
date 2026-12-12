@@ -50,10 +50,38 @@ router.get('/formatted', async (req, res, next) => {
   }
 });
 
+const isSafePublicUrl = (urlStr) => {
+  try {
+    const parsed = new URL(urlStr);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 // ─── POST /upload-image ────────────────────────────────────────────────────────
 router.post(
   '/upload-image',
-  [body('imageUrl').isURL().withMessage('A valid imageUrl is required')],
+  [
+    body('imageUrl')
+      .isURL()
+      .withMessage('A valid imageUrl is required')
+      .custom((val) => isSafePublicUrl(val))
+      .withMessage('URL no permitida'),
+  ],
   validate,
   async (req, res, next) => {
     try {
