@@ -81,7 +81,7 @@ const sanitizeConfigForClient = (configDoc) => {
   delete safe.openaiApiKey;
   return {
     ...safe,
-    geminiModel: safe.geminiModel || 'gemini-2.5-flash-lite',
+    geminiModel: safe.geminiModel || 'gemini-3.5-flash-lite',
     openaiModel: safe.openaiModel || 'gpt-4o-mini',
     hasCustomGeminiKey,
     hasCustomOpenaiKey,

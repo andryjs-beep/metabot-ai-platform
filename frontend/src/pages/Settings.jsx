@@ -22,7 +22,7 @@ import ToggleSwitch from '../components/ToggleSwitch.jsx'
 const DEMO_CONFIG = {
   systemPrompt: 'Eres un asistente de ventas amigable y profesional para nuestra tienda online. Responde en español de manera concisa y cordial. Cuando alguien pregunte por un producto, ofrece detalles y el link de compra. Si no sabes algo, di que lo vas a consultar.',
   aiModel: 'gemini',
-  geminiModel: 'gemini-2.5-flash-lite',
+  geminiModel: 'gemini-3.5-flash-lite',
   openaiModel: 'gpt-4o-mini',
   geminiApiKey: '',
   openaiApiKey: '',
@@ -39,9 +39,9 @@ const DEMO_CONFIG = {
 }
 
 const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', badge: 'Más económico · Gratis (Tier gratuito)', price: '~$0.10 / 1M tokens' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', badge: 'Balanceado · Tier gratuito', price: '~$0.30 / 1M tokens' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', badge: 'Máxima capacidad', price: '~$1.25 / 1M tokens' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', badge: 'Más económico · Gratis (Tier gratuito)', price: '~$0.10 / 1M tokens' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', badge: 'Balanceado · Tier gratuito', price: '~$0.30 / 1M tokens' },
+  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro', badge: 'Máxima capacidad', price: '~$1.25 / 1M tokens' },
 ]
 
 const OPENAI_MODELS = [
@@ -312,7 +312,7 @@ export default function Settings() {
                 {
                   id: 'gemini',
                   label: 'Google Gemini',
-                  sub: GEMINI_MODELS.find((x) => x.id === (form.geminiModel || 'gemini-2.5-flash-lite'))?.label || 'Gemini 2.5 Flash-Lite',
+                  sub: GEMINI_MODELS.find((x) => x.id === (form.geminiModel || 'gemini-3.5-flash-lite'))?.label || 'Gemini 3.5 Flash-Lite',
                   emoji: '✨',
                   configured: config?.geminiApiKeyConfigured,
                 },
@@ -361,7 +361,7 @@ export default function Settings() {
                   const fieldName = form.aiModel === 'openai' ? 'openaiModel' : 'geminiModel'
                   const currentModel =
                     form[fieldName] ||
-                    (form.aiModel === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash-lite')
+                    (form.aiModel === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite')
                   const isSelected = currentModel === modelOpt.id
                   return (
                     <label

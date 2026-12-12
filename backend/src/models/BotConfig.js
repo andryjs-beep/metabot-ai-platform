@@ -33,7 +33,7 @@ const botConfigSchema = new mongoose.Schema(
     // Specific model & per-user API keys
     geminiModel: {
       type: String,
-      default: 'gemini-2.5-flash-lite',
+      default: 'gemini-3.5-flash-lite',
     },
     openaiModel: {
       type: String,

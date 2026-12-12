@@ -5,8 +5,14 @@
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const LEGACY_MODELS = new Set(['gemini-1.5-flash', 'gemini-1.5-pro']);
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const LEGACY_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+]);
 
 /**
  * Generate a response using Google Gemini.
