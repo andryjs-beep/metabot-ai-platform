@@ -9,6 +9,12 @@ import mongoose from 'mongoose';
 
 const automationSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     platform: {
       type: String,
       enum: ['instagram', 'facebook'],
@@ -91,6 +97,6 @@ const automationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-automationSchema.index({ platform: 1, postId: 1 }, { unique: true });
+automationSchema.index({ ownerId: 1, platform: 1, postId: 1 }, { unique: true });
 
 export default mongoose.model('Automation', automationSchema);

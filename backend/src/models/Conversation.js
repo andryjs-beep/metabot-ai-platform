@@ -34,6 +34,12 @@ const messageSchema = new mongoose.Schema(
 
 const conversationSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     platform: {
       type: String,
       enum: ['instagram', 'facebook', 'whatsapp'],
@@ -86,8 +92,8 @@ const conversationSchema = new mongoose.Schema(
   }
 );
 
-// Compound index to quickly find a user's conversation on a platform
-conversationSchema.index({ platform: 1, userId: 1 }, { unique: true });
+// Compound index to quickly find a user's conversation on a platform per SaaS tenant
+conversationSchema.index({ ownerId: 1, platform: 1, userId: 1 }, { unique: true });
 
 const Conversation = mongoose.model('Conversation', conversationSchema);
 export default Conversation;

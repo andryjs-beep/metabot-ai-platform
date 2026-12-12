@@ -64,6 +64,7 @@ export default function Settings() {
   const [copiedOAuth, setCopiedOAuth] = useState(false)
   const [metaNotice, setMetaNotice] = useState(null)
   const [connectingMeta, setConnectingMeta] = useState(false)
+  const [showAdvancedMeta, setShowAdvancedMeta] = useState(false)
 
   const { data: config, isLoading } = useQuery({
     queryKey: ['config'],
@@ -517,15 +518,29 @@ export default function Settings() {
             </div>
           </div>
 
-          <div className="flex items-start gap-3 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800">
-            <Key size={16} className="text-blue-500 mt-0.5 flex-shrink-0" />
-            <p className="text-sm text-blue-700 dark:text-blue-300">
-              Estas credenciales se obtienen en{' '}
-              <a href="https://developers.facebook.com" target="_blank" rel="noopener noreferrer" className="underline font-medium inline-flex items-center gap-1">
-                developers.facebook.com <ExternalLink size={12} />
-              </a>
-            </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedMeta((v) => !v)}
+              className="text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 underline"
+            >
+              {showAdvancedMeta
+                ? 'Ocultar configuración técnica (App ID / Tokens manuales)'
+                : 'Configuración técnica avanzada (solo administrador)'}
+            </button>
           </div>
+
+          {showAdvancedMeta && (
+            <>
+              <div className="flex items-start gap-3 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800">
+                <Key size={16} className="text-blue-500 mt-0.5 flex-shrink-0" />
+                <p className="text-sm text-blue-700 dark:text-blue-300">
+                  Estas credenciales se obtienen en{' '}
+                  <a href="https://developers.facebook.com" target="_blank" rel="noopener noreferrer" className="underline font-medium inline-flex items-center gap-1">
+                    developers.facebook.com <ExternalLink size={12} />
+                  </a>
+                </p>
+              </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Meta App ID">
@@ -593,6 +608,8 @@ export default function Settings() {
               Save Credentials
             </button>
           </div>
+            </>
+          )}
         </div>
       </Section>
 

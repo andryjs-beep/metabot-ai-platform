@@ -6,9 +6,13 @@ import Comments from './pages/Comments.jsx'
 import Messages from './pages/Messages.jsx'
 import Catalog from './pages/Catalog.jsx'
 import Settings from './pages/Settings.jsx'
+import AuthPage from './pages/AuthPage.jsx'
+import { useAuth } from './context/AuthContext.jsx'
 import { useState, useEffect } from 'react'
+import { Loader2 } from 'lucide-react'
 
 export default function App() {
+  const { user, loading } = useAuth()
   const [dark, setDark] = useState(() => {
     return localStorage.getItem('theme') === 'dark'
   })
@@ -22,6 +26,18 @@ export default function App() {
       localStorage.setItem('theme', 'light')
     }
   }, [dark])
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-950">
+        <Loader2 className="animate-spin text-purple-500" size={32} />
+      </div>
+    )
+  }
+
+  if (!user) {
+    return <AuthPage />
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50 dark:bg-gray-950">

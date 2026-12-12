@@ -5,9 +5,17 @@
  */
 
 import mongoose from 'mongoose';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 
 const botConfigSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      unique: true,
+      index: true,
+    },
     // The base system prompt injected into every AI conversation
     systemPrompt: {
       type: String,
@@ -83,16 +91,30 @@ const botConfigSchema = new mongoose.Schema(
 );
 
 /**
- * Static helper: always returns the single BotConfig document,
- * creating it with defaults if it doesn't exist yet.
+ * Returns the BotConfig document for a specific user, creating it with defaults if missing.
  */
-botConfigSchema.statics.getSingleton = async function () {
-  const config = await this.findOneAndUpdate(
-    {}, // match anything (there's only one)
-    { $setOnInsert: {} }, // don't overwrite existing fields
+botConfigSchema.statics.getForUser = async function (ownerId) {
+  if (!ownerId) {
+    throw new Error('ownerId is required to load BotConfig');
+  }
+  return this.findOneAndUpdate(
+    { ownerId },
+    { $setOnInsert: { ownerId } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
-  return config;
+};
+
+/**
+ * Context-aware helper: resolves the active tenant's BotConfig when inside a request/webhook,
+ * or falls back to the first config if called outside a tenant scope.
+ */
+botConfigSchema.statics.getSingleton = async function () {
+  const ownerId = getTenantOwnerId();
+  if (ownerId) {
+    return this.getForUser(ownerId);
+  }
+  const existing = await this.findOne({});
+  return existing || new this({});
 };
 
 const BotConfig = mongoose.model('BotConfig', botConfigSchema);

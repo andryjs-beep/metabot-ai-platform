@@ -7,6 +7,7 @@
 import BotConfig from '../models/BotConfig.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -71,11 +72,13 @@ export const handleIncomingComment = async (webhookData) => {
 
     if (!commentId) return;
 
+    const ownerId = getTenantOwnerId();
     // Upsert to avoid duplicates
     const savedMsg = await Message.findOneAndUpdate(
-      { messageId: commentId },
+      { ownerId, messageId: commentId },
       {
         $setOnInsert: {
+          ownerId,
           platform: 'facebook',
           type: 'comment',
           messageId: commentId,
@@ -163,11 +166,13 @@ export const handleIncomingDM = async (webhookData) => {
     const userName = userInfo?.name || 'Facebook User';
     const userProfilePic = userInfo?.profile_pic || null;
 
+    const ownerId = getTenantOwnerId();
     // Find or create conversation
     let conversation = await Conversation.findOneAndUpdate(
-      { platform: 'facebook', userId: senderId },
+      { ownerId, platform: 'facebook', userId: senderId },
       {
         $setOnInsert: {
+          ownerId,
           platform: 'facebook',
           userId: senderId,
           userName,

@@ -9,7 +9,9 @@ import {
   Sun,
   Moon,
   Wifi,
+  LogOut,
 } from 'lucide-react'
+import { useAuth } from '../context/AuthContext.jsx'
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -21,6 +23,7 @@ const navItems = [
 ]
 
 export default function Sidebar({ dark, onToggleDark }) {
+  const { user, logout } = useAuth()
   return (
     <aside className="flex flex-col w-64 min-h-screen bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-sm">
       {/* Logo */}
@@ -92,6 +95,25 @@ export default function Sidebar({ dark, onToggleDark }) {
           {dark ? <Sun size={16} className="text-yellow-400" /> : <Moon size={16} />}
           <span>{dark ? 'Light Mode' : 'Dark Mode'}</span>
         </button>
+
+        {/* Account & Logout */}
+        {user && (
+          <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200 truncate">
+                {user.name}
+              </p>
+              <p className="text-[11px] text-gray-400 truncate">{user.email}</p>
+            </div>
+            <button
+              onClick={logout}
+              title="Cerrar sesión"
+              className="p-2 rounded-xl text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex-shrink-0"
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   )

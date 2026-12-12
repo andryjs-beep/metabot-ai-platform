@@ -10,6 +10,8 @@
  */
 
 import { Router } from 'express';
+import BotConfig from '../models/BotConfig.js';
+import { runWithTenant } from '../utils/tenantContext.js';
 import { handleIncomingComment, handleIncomingDM } from '../services/instagramService.js';
 import {
   handleIncomingComment as handleFBComment,
@@ -46,6 +48,23 @@ router.post('/', (req, res) => {
   setImmediate(() => processWebhookEvent(body));
 });
 
+const resolveTenantForEntry = async (platform, entryId) => {
+  const query =
+    platform === 'instagram'
+      ? { metaInstagramAccountId: String(entryId) }
+      : { metaPageId: String(entryId) };
+
+  let config = entryId ? await BotConfig.findOne(query) : null;
+  if (!config) {
+    // Fallback only if a single tenant exists (legacy single-tenant setup)
+    const count = await BotConfig.countDocuments();
+    if (count === 1) {
+      config = await BotConfig.findOne({});
+    }
+  }
+  return config;
+};
+
 /**
  * Route the webhook payload to the correct service handler.
  * @param {object} body - Parsed JSON body from Meta
@@ -57,42 +76,58 @@ const processWebhookEvent = async (body) => {
     // ── Instagram ────────────────────────────────────────────────────────────
     if (body.object === 'instagram') {
       for (const entry of body.entry || []) {
-        // Instagram Comments (via "changes" array)
-        for (const change of entry.changes || []) {
-          if (change.field === 'comments') {
-            await handleIncomingComment(change);
-          }
+        const config = await resolveTenantForEntry('instagram', entry.id);
+        if (!config) {
+          console.warn(`⚠️  No tenant found for Instagram entry.id=${entry.id}`);
+          continue;
         }
 
-        // Instagram DMs & Postback button clicks (via "messaging" array)
-        for (const messagingEvent of entry.messaging || []) {
-          if (messagingEvent.postback) {
-            await handlePostbackEvent(messagingEvent, 'instagram');
-          } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
-            await handleIncomingDM(messagingEvent);
+        await runWithTenant({ ownerId: config.ownerId, config }, async () => {
+          // Instagram Comments (via "changes" array)
+          for (const change of entry.changes || []) {
+            if (change.field === 'comments') {
+              await handleIncomingComment(change);
+            }
           }
-        }
+
+          // Instagram DMs & Postback button clicks (via "messaging" array)
+          for (const messagingEvent of entry.messaging || []) {
+            if (messagingEvent.postback) {
+              await handlePostbackEvent(messagingEvent, 'instagram');
+            } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
+              await handleIncomingDM(messagingEvent);
+            }
+          }
+        });
       }
     }
 
     // ── Facebook Page ────────────────────────────────────────────────────────
     if (body.object === 'page') {
       for (const entry of body.entry || []) {
-        // Facebook Comments
-        for (const change of entry.changes || []) {
-          if (change.field === 'feed' && change.value?.item === 'comment') {
-            await handleFBComment(change);
-          }
+        const config = await resolveTenantForEntry('page', entry.id);
+        if (!config) {
+          console.warn(`⚠️  No tenant found for Facebook Page entry.id=${entry.id}`);
+          continue;
         }
 
-        // Facebook Messenger DMs & Postback button clicks
-        for (const messagingEvent of entry.messaging || []) {
-          if (messagingEvent.postback) {
-            await handlePostbackEvent(messagingEvent, 'facebook');
-          } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
-            await handleFBDM(messagingEvent);
+        await runWithTenant({ ownerId: config.ownerId, config }, async () => {
+          // Facebook Comments
+          for (const change of entry.changes || []) {
+            if (change.field === 'feed' && change.value?.item === 'comment') {
+              await handleFBComment(change);
+            }
           }
-        }
+
+          // Facebook Messenger DMs & Postback button clicks
+          for (const messagingEvent of entry.messaging || []) {
+            if (messagingEvent.postback) {
+              await handlePostbackEvent(messagingEvent, 'facebook');
+            } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
+              await handleFBDM(messagingEvent);
+            }
+          }
+        });
       }
     }
   } catch (error) {

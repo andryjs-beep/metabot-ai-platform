@@ -28,7 +28,7 @@ const validate = (req, res, next) => {
 // ─── GET /formatted — MUST come before /:id to avoid route conflict ───────────
 router.get('/formatted', async (req, res, next) => {
   try {
-    const products = await Product.find({ isActive: true }).lean();
+    const products = await Product.find({ ownerId: req.user.id, isActive: true }).lean();
 
     if (!products.length) {
       return res.json({ success: true, data: 'No hay productos disponibles en este momento.' });
@@ -69,7 +69,7 @@ router.post(
 // ─── GET / ─────────────────────────────────────────────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
-    const filter = { isActive: true };
+    const filter = { ownerId: req.user.id, isActive: true };
     if (req.query.category) filter.category = req.query.category;
     if (req.query.all === 'true') delete filter.isActive; // admin: show all
 
@@ -108,6 +108,7 @@ router.post(
       }
 
       const product = await Product.create({
+        ownerId: req.user.id,
         name,
         description,
         price,
@@ -138,8 +139,8 @@ router.put('/:id', async (req, res, next) => {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     }
 
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, ownerId: req.user.id },
       updates,
       { new: true, runValidators: true }
     );
@@ -155,7 +156,7 @@ router.put('/:id', async (req, res, next) => {
 // ─── DELETE /:id ───────────────────────────────────────────────────────────────
 router.delete('/:id', async (req, res, next) => {
   try {
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findOne({ _id: req.params.id, ownerId: req.user.id });
     if (!product) return res.status(404).json({ success: false, error: 'Product not found' });
 
     // Remove image from Cloudinary if we have a public_id

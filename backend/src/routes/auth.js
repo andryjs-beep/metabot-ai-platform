@@ -14,6 +14,9 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import BotConfig from '../models/BotConfig.js';
+import User from '../models/User.js';
+import { hashPassword, verifyPassword, signJwt } from '../utils/authToken.js';
+import { requireAuth } from '../middleware/requireAuth.js';
 
 const router = Router();
 
@@ -92,10 +95,114 @@ const validate = (req, res, next) => {
   next();
 };
 
+// ─── POST /register ───────────────────────────────────────────────────────────
+router.post(
+  '/register',
+  [
+    body('name').trim().notEmpty().withMessage('El nombre es obligatorio'),
+    body('email').isEmail().normalizeEmail().withMessage('Correo inválido'),
+    body('password')
+      .isLength({ min: 6 })
+      .withMessage('La contraseña debe tener al menos 6 caracteres'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { name, email, password } = req.body;
+      const existing = await User.findOne({ email }).lean();
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          error: 'Ya existe una cuenta registrada con ese correo.',
+        });
+      }
+
+      const userCount = await User.countDocuments();
+      const user = await User.create({
+        name,
+        email,
+        passwordHash: hashPassword(password),
+        role: userCount === 0 ? 'admin' : 'user',
+      });
+
+      await BotConfig.getForUser(user._id);
+
+      const token = signJwt({ sub: String(user._id), role: user.role });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          token,
+          user: {
+            id: String(user._id),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          },
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── POST /login ──────────────────────────────────────────────────────────────
+router.post(
+  '/login',
+  [
+    body('email').isEmail().normalizeEmail().withMessage('Correo inválido'),
+    body('password').notEmpty().withMessage('Ingresa tu contraseña'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { email, password } = req.body;
+      const user = await User.findOne({ email });
+
+      if (!user || !verifyPassword(password, user.passwordHash)) {
+        return res.status(401).json({
+          success: false,
+          error: 'Correo o contraseña incorrectos.',
+        });
+      }
+
+      if (!user.isActive) {
+        return res.status(403).json({
+          success: false,
+          error: 'Esta cuenta está desactivada.',
+        });
+      }
+
+      const token = signJwt({ sub: String(user._id), role: user.role });
+
+      res.json({
+        success: true,
+        data: {
+          token,
+          user: {
+            id: String(user._id),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          },
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── GET /me ──────────────────────────────────────────────────────────────────
+router.get('/me', requireAuth, (req, res) => {
+  res.json({ success: true, data: { user: req.user } });
+});
+
 // ─── GET /meta-config ─────────────────────────────────────────────────────────
-router.get('/meta-config', async (req, res, next) => {
+router.get('/meta-config', requireAuth, async (req, res, next) => {
   try {
-    const config = await BotConfig.getSingleton();
+    const config = await BotConfig.getForUser(req.user.id);
 
     const pageAccessToken = config.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN;
     const instagramAccountId =
@@ -157,6 +264,7 @@ router.get('/meta-config', async (req, res, next) => {
 // ─── POST /meta-config ────────────────────────────────────────────────────────
 router.post(
   '/meta-config',
+  requireAuth,
   [
     body('pageAccessToken').optional().isString(),
     body('instagramAccountId').optional().isString(),
@@ -177,8 +285,8 @@ router.post(
       if (verifyToken !== undefined) updates.metaVerifyToken = verifyToken;
 
       const config = await BotConfig.findOneAndUpdate(
-        {},
-        { $set: updates },
+        { ownerId: req.user.id },
+        { $set: updates, $setOnInsert: { ownerId: req.user.id } },
         { upsert: true, new: true }
       );
 
@@ -200,10 +308,10 @@ router.post(
 );
 
 // ─── GET /meta/login ──────────────────────────────────────────────────────────
-router.get('/meta/login', async (req, res, next) => {
+router.get('/meta/login', requireAuth, async (req, res, next) => {
   try {
     pruneExpiredStates();
-    const config = await BotConfig.getSingleton();
+    const config = await BotConfig.getForUser(req.user.id);
 
     const appId = config.metaAppId || process.env.META_APP_ID;
     const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
@@ -212,7 +320,7 @@ router.get('/meta/login', async (req, res, next) => {
       return res.status(400).json({
         success: false,
         error:
-          'Primero configura tu Meta App ID y Meta App Secret en Settings (o en las variables de entorno del servidor).',
+          'La plataforma aún no tiene configurado META_APP_ID / META_APP_SECRET en el servidor.',
       });
     }
 
@@ -222,6 +330,7 @@ router.get('/meta/login', async (req, res, next) => {
 
     oauthStates.set(state, {
       createdAt: Date.now(),
+      ownerId: req.user.id,
       redirectUri,
       frontendUrl,
     });
@@ -269,7 +378,7 @@ router.get('/meta/callback', async (req, res) => {
   }
 
   try {
-    const config = await BotConfig.getSingleton();
+    const config = await BotConfig.getForUser(stateEntry.ownerId);
     const appId = config.metaAppId || process.env.META_APP_ID;
     const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
 
@@ -337,7 +446,7 @@ router.get('/meta/callback', async (req, res) => {
     const selectedPage = pages.find((p) => p.instagramAccountId) || pages[0];
 
     await BotConfig.findOneAndUpdate(
-      {},
+      { ownerId: stateEntry.ownerId },
       {
         $set: {
           metaAvailablePages: pages,
@@ -347,6 +456,7 @@ router.get('/meta/callback', async (req, res) => {
           metaInstagramAccountId: selectedPage.instagramAccountId,
           metaInstagramUsername: selectedPage.instagramUsername,
         },
+        $setOnInsert: { ownerId: stateEntry.ownerId },
       },
       { upsert: true, new: true }
     );
@@ -364,12 +474,13 @@ router.get('/meta/callback', async (req, res) => {
 // ─── POST /meta/select-page ───────────────────────────────────────────────────
 router.post(
   '/meta/select-page',
+  requireAuth,
   [body('pageId').isString().notEmpty()],
   validate,
   async (req, res, next) => {
     try {
       const { pageId } = req.body;
-      const config = await BotConfig.getSingleton();
+      const config = await BotConfig.getForUser(req.user.id);
 
       const chosen = (config.metaAvailablePages || []).find((p) => p.pageId === pageId);
       if (!chosen) {
@@ -380,7 +491,7 @@ router.post(
       }
 
       await BotConfig.findOneAndUpdate(
-        {},
+        { ownerId: req.user.id },
         {
           $set: {
             metaPageId: chosen.pageId,
@@ -414,10 +525,10 @@ router.post(
 );
 
 // ─── POST /meta/disconnect ────────────────────────────────────────────────────
-router.post('/meta/disconnect', async (_req, res, next) => {
+router.post('/meta/disconnect', requireAuth, async (req, res, next) => {
   try {
     await BotConfig.findOneAndUpdate(
-      {},
+      { ownerId: req.user.id },
       {
         $set: {
           metaPageId: '',

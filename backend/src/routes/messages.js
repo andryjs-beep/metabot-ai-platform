@@ -44,7 +44,7 @@ router.get('/conversations', async (req, res, next) => {
     const limit = parseInt(req.query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    const filter = {};
+    const filter = { ownerId: req.user.id };
     if (req.query.platform) filter.platform = req.query.platform;
     if (req.query.isOpen !== undefined) filter.isOpen = req.query.isOpen === 'true';
 
@@ -70,7 +70,10 @@ router.get('/conversations', async (req, res, next) => {
 // ─── GET /conversations/:id ───────────────────────────────────────────────────
 router.get('/conversations/:id', async (req, res, next) => {
   try {
-    const conversation = await Conversation.findById(req.params.id).lean();
+    const conversation = await Conversation.findOne({
+      _id: req.params.id,
+      ownerId: req.user.id,
+    }).lean();
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
@@ -87,7 +90,10 @@ router.post(
   validate,
   async (req, res, next) => {
     try {
-      const conversation = await Conversation.findById(req.params.id);
+      const conversation = await Conversation.findOne({
+        _id: req.params.id,
+        ownerId: req.user.id,
+      });
       if (!conversation) {
         return res.status(404).json({ success: false, error: 'Conversation not found' });
       }
@@ -116,7 +122,10 @@ router.post(
 // ─── POST /conversations/:id/ai-suggest — AI Suggestion ──────────────────────
 router.post('/conversations/:id/ai-suggest', async (req, res, next) => {
   try {
-    const conversation = await Conversation.findById(req.params.id).lean();
+    const conversation = await Conversation.findOne({
+      _id: req.params.id,
+      ownerId: req.user.id,
+    }).lean();
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
@@ -149,12 +158,15 @@ router.post('/conversations/:id/ai-suggest', async (req, res, next) => {
 // ─── POST /conversations/:id/catalog — Send Catalog ──────────────────────────
 router.post('/conversations/:id/catalog', async (req, res, next) => {
   try {
-    const conversation = await Conversation.findById(req.params.id);
+    const conversation = await Conversation.findOne({
+      _id: req.params.id,
+      ownerId: req.user.id,
+    });
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
 
-    const products = await Product.find({ isActive: true }).lean();
+    const products = await Product.find({ ownerId: req.user.id, isActive: true }).lean();
     if (!products.length) {
       return res.status(400).json({ success: false, error: 'No active products in catalog' });
     }
@@ -188,7 +200,10 @@ router.post('/conversations/:id/catalog', async (req, res, next) => {
 // ─── DELETE /conversations/:id — Close/Delete ─────────────────────────────────
 router.delete('/conversations/:id', async (req, res, next) => {
   try {
-    const conversation = await Conversation.findById(req.params.id);
+    const conversation = await Conversation.findOne({
+      _id: req.params.id,
+      ownerId: req.user.id,
+    });
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }

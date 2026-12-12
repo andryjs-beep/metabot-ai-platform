@@ -8,6 +8,12 @@ import mongoose from 'mongoose';
 
 const messageSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     // Source social platform
     platform: {
       type: String,
@@ -22,10 +28,9 @@ const messageSchema = new mongoose.Schema(
       required: true,
     },
 
-    // Meta's unique ID for this message/comment (prevents duplicates)
+    // Meta's unique ID for this message/comment (prevents duplicates per tenant)
     messageId: {
       type: String,
-      unique: true,
       required: true,
       index: true,
     },
@@ -85,6 +90,8 @@ const messageSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+messageSchema.index({ ownerId: 1, messageId: 1 }, { unique: true });
 
 const Message = mongoose.model('Message', messageSchema);
 export default Message;

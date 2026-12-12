@@ -7,6 +7,7 @@
 import BotConfig from '../models/BotConfig.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -76,11 +77,13 @@ export const handleIncomingComment = async (webhookData) => {
 
     if (!commentId) return;
 
-    // Persist the comment (upsert by messageId to avoid duplicates)
+    const ownerId = getTenantOwnerId();
+    // Persist the comment (upsert by ownerId + messageId to avoid duplicates)
     const savedMsg = await Message.findOneAndUpdate(
-      { messageId: commentId },
+      { ownerId, messageId: commentId },
       {
         $setOnInsert: {
+          ownerId,
           platform: 'instagram',
           type: 'comment',
           messageId: commentId,
@@ -178,11 +181,13 @@ export const handleIncomingDM = async (webhookData) => {
     const userName = userInfo?.name || 'Instagram User';
     const userProfilePic = userInfo?.profile_pic || null;
 
+    const ownerId = getTenantOwnerId();
     // Find or create a conversation thread for this user
     let conversation = await Conversation.findOneAndUpdate(
-      { platform: 'instagram', userId: senderId },
+      { ownerId, platform: 'instagram', userId: senderId },
       {
         $setOnInsert: {
+          ownerId,
           platform: 'instagram',
           userId: senderId,
           userName,

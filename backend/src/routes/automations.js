@@ -60,7 +60,7 @@ router.get('/posts', async (req, res) => {
 // ─── GET / — List all saved automations ───────────────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
-    const filter = {};
+    const filter = { ownerId: req.user.id };
     if (req.query.platform) filter.platform = req.query.platform;
 
     const automations = await Automation.find(filter).sort({ updatedAt: -1 }).lean();
@@ -103,9 +103,10 @@ router.post(
         : [];
 
       const automation = await Automation.findOneAndUpdate(
-        { platform, postId },
+        { ownerId: req.user.id, platform, postId },
         {
           $set: {
+            ownerId: req.user.id,
             postCaption: postCaption || '',
             postThumbnail: postThumbnail || null,
             postPermalink: postPermalink || null,
@@ -157,8 +158,8 @@ router.put(
         }
       }
 
-      const automation = await Automation.findByIdAndUpdate(
-        req.params.id,
+      const automation = await Automation.findOneAndUpdate(
+        { _id: req.params.id, ownerId: req.user.id },
         { $set: updates },
         { new: true, runValidators: true }
       );
@@ -177,7 +178,7 @@ router.put(
 // ─── DELETE /:id ──────────────────────────────────────────────────────────────
 router.delete('/:id', async (req, res, next) => {
   try {
-    const deleted = await Automation.findByIdAndDelete(req.params.id);
+    const deleted = await Automation.findOneAndDelete({ _id: req.params.id, ownerId: req.user.id });
     if (!deleted) {
       return res.status(404).json({ success: false, error: 'Automation not found' });
     }

@@ -42,7 +42,7 @@ router.get(
       const limit = req.query.limit || 20;
       const skip = (page - 1) * limit;
 
-      const filter = { type: 'comment' };
+      const filter = { ownerId: req.user.id, type: 'comment' };
       if (req.query.platform) filter.platform = req.query.platform;
       if (req.query.status) filter.replyStatus = req.query.status;
 
@@ -65,7 +65,7 @@ router.get(
 // ─── GET /:id ─────────────────────────────────────────────────────────────────
 router.get('/:id', async (req, res, next) => {
   try {
-    const comment = await Message.findById(req.params.id).lean();
+    const comment = await Message.findOne({ _id: req.params.id, ownerId: req.user.id }).lean();
     if (!comment) return res.status(404).json({ success: false, error: 'Comment not found' });
     res.json({ success: true, data: comment });
   } catch (error) {
@@ -80,7 +80,7 @@ router.put(
   validate,
   async (req, res, next) => {
     try {
-      const comment = await Message.findById(req.params.id);
+      const comment = await Message.findOne({ _id: req.params.id, ownerId: req.user.id });
       if (!comment) return res.status(404).json({ success: false, error: 'Comment not found' });
 
       const { message } = req.body;
@@ -108,7 +108,7 @@ router.put(
 // ─── POST /:id/ai-reply — AI Suggestion ───────────────────────────────────────
 router.post('/:id/ai-reply', async (req, res, next) => {
   try {
-    const comment = await Message.findById(req.params.id).lean();
+    const comment = await Message.findOne({ _id: req.params.id, ownerId: req.user.id }).lean();
     if (!comment) return res.status(404).json({ success: false, error: 'Comment not found' });
 
     const { reply, modelUsed } = await generateAIResponse(comment.content, []);
@@ -122,7 +122,7 @@ router.post('/:id/ai-reply', async (req, res, next) => {
 // ─── DELETE /:id ───────────────────────────────────────────────────────────────
 router.delete('/:id', async (req, res, next) => {
   try {
-    const deleted = await Message.findByIdAndDelete(req.params.id);
+    const deleted = await Message.findOneAndDelete({ _id: req.params.id, ownerId: req.user.id });
     if (!deleted) return res.status(404).json({ success: false, error: 'Comment not found' });
     res.json({ success: true, message: 'Comment deleted' });
   } catch (error) {

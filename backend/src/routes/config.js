@@ -31,6 +31,7 @@ router.get('/stats', async (req, res, next) => {
     const startOfToday = new Date();
     startOfToday.setUTCHours(0, 0, 0, 0);
 
+    const ownerId = req.user.id;
     const [
       totalComments,
       totalConversations,
@@ -39,15 +40,16 @@ router.get('/stats', async (req, res, next) => {
       pendingComments,
       openConversations,
     ] = await Promise.all([
-      Message.countDocuments({ type: 'comment' }),
-      Conversation.countDocuments(),
-      Product.countDocuments({ isActive: true }),
+      Message.countDocuments({ ownerId, type: 'comment' }),
+      Conversation.countDocuments({ ownerId }),
+      Product.countDocuments({ ownerId, isActive: true }),
       Message.countDocuments({
+        ownerId,
         replyStatus: { $in: ['sent', 'manual'] },
         sentAt: { $gte: startOfToday },
       }),
-      Message.countDocuments({ replyStatus: 'pending' }),
-      Conversation.countDocuments({ isOpen: true }),
+      Message.countDocuments({ ownerId, replyStatus: 'pending' }),
+      Conversation.countDocuments({ ownerId, isOpen: true }),
     ]);
 
     res.json({
@@ -70,11 +72,12 @@ router.get('/stats', async (req, res, next) => {
 // ─── GET / ─────────────────────────────────────────────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
-    const config = await BotConfig.getSingleton();
+    const config = await BotConfig.getForUser(req.user.id);
 
     // Strip sensitive token fields before returning
     const safeConfig = config.toObject();
     delete safeConfig.metaPageAccessToken;
+    delete safeConfig.metaAppSecret;
     delete safeConfig.metaVerifyToken;
 
     res.json({ success: true, data: safeConfig });
@@ -109,13 +112,14 @@ router.put(
       }
 
       const config = await BotConfig.findOneAndUpdate(
-        {},
-        { $set: updates },
+        { ownerId: req.user.id },
+        { $set: updates, $setOnInsert: { ownerId: req.user.id } },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
 
       const safeConfig = config.toObject();
       delete safeConfig.metaPageAccessToken;
+      delete safeConfig.metaAppSecret;
       delete safeConfig.metaVerifyToken;
 
       res.json({ success: true, data: safeConfig });

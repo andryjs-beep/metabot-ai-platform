@@ -8,6 +8,7 @@
 
 import Automation from '../models/Automation.js';
 import Conversation from '../models/Conversation.js';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 import {
   replyToInstagramComment,
   replyToFacebookComment,
@@ -22,7 +23,9 @@ import {
 export const findMatchingAutomation = async (platform, postId, commentText = '') => {
   if (!postId) return null;
 
+  const ownerId = getTenantOwnerId();
   const automation = await Automation.findOne({
+    ...(ownerId && { ownerId }),
     platform,
     postId: String(postId),
     isActive: true,
@@ -109,10 +112,11 @@ export const executeCommentAutomation = async ({
 
     // Record in Conversation history if we have a userId
     if (dmSent && userId && userId !== 'unknown') {
+      const ownerId = automation.ownerId || getTenantOwnerId();
       await Conversation.findOneAndUpdate(
-        { platform, userId },
+        { ownerId, platform, userId },
         {
-          $setOnInsert: { platform, userId, userName: userName || 'Usuario' },
+          $setOnInsert: { ownerId, platform, userId, userName: userName || 'Usuario' },
           $set: { lastActivity: new Date(), isOpen: true },
           $push: {
             messages: {
@@ -159,11 +163,12 @@ export const handlePostbackEvent = async (messagingEvent, platform) => {
       await sendFacebookDM(senderId, followUp);
     }
 
+    const ownerId = automation.ownerId || getTenantOwnerId();
     // Save interaction in conversation history
     await Conversation.findOneAndUpdate(
-      { platform, userId: senderId },
+      { ownerId, platform, userId: senderId },
       {
-        $setOnInsert: { platform, userId: senderId, userName: `${platform} User` },
+        $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
         $set: { lastActivity: new Date(), isOpen: true },
         $push: {
           messages: {

@@ -18,6 +18,7 @@ import messagesRoutes from './routes/messages.js';
 import catalogRoutes from './routes/catalog.js';
 import configRoutes from './routes/config.js';
 import automationsRoutes from './routes/automations.js';
+import { requireAuth } from './middleware/requireAuth.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -38,10 +39,22 @@ const connectDB = async () => {
 
 // ─── Middleware ────────────────────────────────────────────────────────────────
 
-// CORS — allow requests from the frontend
+// CORS — allow requests from the configured frontend origin(s)
+const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const cleanOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(cleanOrigin) || cleanOrigin === 'http://localhost:5173') {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
@@ -70,11 +83,11 @@ app.get('/health', (_req, res) => {
 // ─── API Routes ────────────────────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/webhook', webhookRoutes);
-app.use('/api/comments', commentsRoutes);
-app.use('/api/messages', messagesRoutes);
-app.use('/api/catalog', catalogRoutes);
-app.use('/api/config', configRoutes);
-app.use('/api/automations', automationsRoutes);
+app.use('/api/comments', requireAuth, commentsRoutes);
+app.use('/api/messages', requireAuth, messagesRoutes);
+app.use('/api/catalog', requireAuth, catalogRoutes);
+app.use('/api/config', requireAuth, configRoutes);
+app.use('/api/automations', requireAuth, automationsRoutes);
 
 // ─── 404 Handler ──────────────────────────────────────────────────────────────
 app.use((_req, res) => {
