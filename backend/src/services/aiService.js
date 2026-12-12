@@ -44,10 +44,16 @@ export const generateAIResponse = async (
   let reply;
 
   if (modelUsed === 'openai') {
-    reply = await generateOpenAIResponse(systemPrompt, conversationHistory, userMessage);
+    reply = await generateOpenAIResponse(systemPrompt, conversationHistory, userMessage, {
+      apiKey: config.openaiApiKey,
+      model: config.openaiModel,
+    });
   } else {
     // Default to Gemini
-    reply = await generateGeminiResponse(systemPrompt, conversationHistory, userMessage);
+    reply = await generateGeminiResponse(systemPrompt, conversationHistory, userMessage, {
+      apiKey: config.geminiApiKey,
+      model: config.geminiModel,
+    });
   }
 
   return { reply, modelUsed };

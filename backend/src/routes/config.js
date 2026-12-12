@@ -69,18 +69,32 @@ router.get('/stats', async (req, res, next) => {
   }
 });
 
+// Strip sensitive token/API key fields before returning to client
+const sanitizeConfigForClient = (configDoc) => {
+  const safe = configDoc.toObject();
+  const hasCustomGeminiKey = Boolean(safe.geminiApiKey);
+  const hasCustomOpenaiKey = Boolean(safe.openaiApiKey);
+  delete safe.metaPageAccessToken;
+  delete safe.metaAppSecret;
+  delete safe.metaVerifyToken;
+  delete safe.geminiApiKey;
+  delete safe.openaiApiKey;
+  return {
+    ...safe,
+    geminiModel: safe.geminiModel || 'gemini-2.5-flash-lite',
+    openaiModel: safe.openaiModel || 'gpt-4o-mini',
+    hasCustomGeminiKey,
+    hasCustomOpenaiKey,
+    geminiApiKeyConfigured: Boolean(hasCustomGeminiKey || process.env.GEMINI_API_KEY),
+    openaiApiKeyConfigured: Boolean(hasCustomOpenaiKey || process.env.OPENAI_API_KEY),
+  };
+};
+
 // ─── GET / ─────────────────────────────────────────────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
     const config = await BotConfig.getForUser(req.user.id);
-
-    // Strip sensitive token fields before returning
-    const safeConfig = config.toObject();
-    delete safeConfig.metaPageAccessToken;
-    delete safeConfig.metaAppSecret;
-    delete safeConfig.metaVerifyToken;
-
-    res.json({ success: true, data: safeConfig });
+    res.json({ success: true, data: sanitizeConfigForClient(config) });
   } catch (error) {
     next(error);
   }
@@ -92,6 +106,10 @@ router.put(
   [
     body('systemPrompt').optional().isString(),
     body('aiModel').optional().isIn(['gemini', 'openai']).withMessage('aiModel must be gemini or openai'),
+    body('geminiModel').optional().isString(),
+    body('openaiModel').optional().isString(),
+    body('geminiApiKey').optional().isString(),
+    body('openaiApiKey').optional().isString(),
     body('autoReplyComments').optional().isBoolean(),
     body('autoReplyDMs').optional().isBoolean(),
     body('language').optional().isString().isLength({ min: 2, max: 10 }),
@@ -102,13 +120,19 @@ router.put(
   async (req, res, next) => {
     try {
       const allowedFields = [
-        'systemPrompt', 'aiModel', 'autoReplyComments',
-        'autoReplyDMs', 'language', 'businessName', 'businessInfo',
+        'systemPrompt', 'aiModel', 'geminiModel', 'openaiModel',
+        'autoReplyComments', 'autoReplyDMs', 'language', 'businessName', 'businessInfo',
       ];
 
       const updates = {};
       for (const field of allowedFields) {
         if (req.body[field] !== undefined) updates[field] = req.body[field];
+      }
+      if (typeof req.body.geminiApiKey === 'string' && req.body.geminiApiKey.trim()) {
+        updates.geminiApiKey = req.body.geminiApiKey.trim();
+      }
+      if (typeof req.body.openaiApiKey === 'string' && req.body.openaiApiKey.trim()) {
+        updates.openaiApiKey = req.body.openaiApiKey.trim();
       }
 
       const config = await BotConfig.findOneAndUpdate(
@@ -117,12 +141,7 @@ router.put(
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
 
-      const safeConfig = config.toObject();
-      delete safeConfig.metaPageAccessToken;
-      delete safeConfig.metaAppSecret;
-      delete safeConfig.metaVerifyToken;
-
-      res.json({ success: true, data: safeConfig });
+      res.json({ success: true, data: sanitizeConfigForClient(config) });
     } catch (error) {
       next(error);
     }

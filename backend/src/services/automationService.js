@@ -140,6 +140,53 @@ export const executeCommentAutomation = async ({
 };
 
 /**
+ * Send follow-up DM + catalogUrl for a matched automation and log to Conversation.
+ */
+const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitle = 'Ver más') => {
+  let followUp = automation.dmFlow?.followUpMessage || '¡Aquí tienes la información!';
+  if (automation.dmFlow?.catalogUrl) {
+    followUp += `\n\n🔗 ${automation.dmFlow.catalogUrl}`;
+  }
+
+  if (platform === 'instagram') {
+    await sendInstagramDM(senderId, followUp);
+  } else {
+    await sendFacebookDM(senderId, followUp);
+  }
+
+  const ownerId = automation.ownerId || getTenantOwnerId();
+  await Conversation.findOneAndUpdate(
+    { ownerId, platform, userId: senderId },
+    {
+      $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
+      $set: { lastActivity: new Date(), isOpen: true },
+      $push: {
+        messages: {
+          $each: [
+            {
+              role: 'user',
+              content: `[Clic en botón: ${buttonTitle}]`,
+              timestamp: new Date(),
+            },
+            {
+              role: 'assistant',
+              content: followUp,
+              timestamp: new Date(),
+            },
+          ],
+        },
+      },
+    },
+    { upsert: true }
+  );
+
+  automation.stats.buttonClickCount += 1;
+  await automation.save();
+  console.log(`✅ [${platform.toUpperCase()} Follow-up] Sent for automation ${automation._id}`);
+  return true;
+};
+
+/**
  * Handle interactive Postback button clicks from Instagram / Facebook Messenger.
  */
 export const handlePostbackEvent = async (messagingEvent, platform) => {
@@ -152,51 +199,56 @@ export const handlePostbackEvent = async (messagingEvent, platform) => {
     const automation = await Automation.findById(automationId);
     if (!automation) return false;
 
-    let followUp = automation.dmFlow?.followUpMessage || '¡Aquí tienes la información!';
-    if (automation.dmFlow?.catalogUrl) {
-      followUp += `\n\n🔗 ${automation.dmFlow.catalogUrl}`;
-    }
-
-    if (platform === 'instagram') {
-      await sendInstagramDM(senderId, followUp);
-    } else {
-      await sendFacebookDM(senderId, followUp);
-    }
-
-    const ownerId = automation.ownerId || getTenantOwnerId();
-    // Save interaction in conversation history
-    await Conversation.findOneAndUpdate(
-      { ownerId, platform, userId: senderId },
-      {
-        $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
-        $set: { lastActivity: new Date(), isOpen: true },
-        $push: {
-          messages: {
-            $each: [
-              {
-                role: 'user',
-                content: `[Clic en botón: ${messagingEvent.postback?.title || 'Ver más'}]`,
-                timestamp: new Date(),
-              },
-              {
-                role: 'assistant',
-                content: followUp,
-                timestamp: new Date(),
-              },
-            ],
-          },
-        },
-      },
-      { upsert: true }
+    return await sendAutomationFollowUp(
+      automation,
+      platform,
+      senderId,
+      messagingEvent.postback?.title || 'Ver más'
     );
-
-    automation.stats.buttonClickCount += 1;
-    await automation.save();
-
-    console.log(`✅ [${platform.toUpperCase()} Postback] Sent follow-up for automation ${automationId}`);
-    return true;
   } catch (error) {
     console.error(`❌ [${platform} Postback] Error:`, error.message);
+    return false;
+  }
+};
+
+/**
+ * Fallback for when Instagram/Facebook delivers a button tap as a regular message
+ * (either via quick_reply payload or matching buttonText).
+ */
+export const tryHandleButtonClickMessage = async (
+  platform,
+  senderId,
+  msgText = '',
+  quickReplyPayload = ''
+) => {
+  try {
+    if (quickReplyPayload && quickReplyPayload.startsWith('AUTO_FLOW:')) {
+      const automationId = quickReplyPayload.replace('AUTO_FLOW:', '').trim();
+      const automation = await Automation.findById(automationId);
+      if (automation) {
+        return await sendAutomationFollowUp(automation, platform, senderId, msgText || 'Botón');
+      }
+    }
+
+    const cleanText = String(msgText || '').trim().toLowerCase();
+    if (!cleanText) return false;
+
+    const ownerId = getTenantOwnerId();
+    const automations = await Automation.find({
+      ...(ownerId && { ownerId }),
+      platform,
+      isActive: true,
+      'dmFlow.enabled': true,
+    });
+
+    const matched = automations.find(
+      (a) => a.dmFlow?.buttonText && a.dmFlow.buttonText.trim().toLowerCase() === cleanText
+    );
+    if (!matched) return false;
+
+    return await sendAutomationFollowUp(matched, platform, senderId, msgText);
+  } catch (error) {
+    console.error(`❌ [${platform} ButtonFallback] Error:`, error.message);
     return false;
   }
 };

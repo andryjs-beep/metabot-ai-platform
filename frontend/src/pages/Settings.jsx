@@ -22,6 +22,10 @@ import ToggleSwitch from '../components/ToggleSwitch.jsx'
 const DEMO_CONFIG = {
   systemPrompt: 'Eres un asistente de ventas amigable y profesional para nuestra tienda online. Responde en español de manera concisa y cordial. Cuando alguien pregunte por un producto, ofrece detalles y el link de compra. Si no sabes algo, di que lo vas a consultar.',
   aiModel: 'gemini',
+  geminiModel: 'gemini-2.5-flash-lite',
+  openaiModel: 'gpt-4o-mini',
+  geminiApiKey: '',
+  openaiApiKey: '',
   language: 'es',
   businessName: 'Mi Tienda Online',
   businessInfo: 'Tienda de ropa y calzado. Envíos a todo el país. Medios de pago: efectivo, tarjeta, transferencia.',
@@ -33,6 +37,18 @@ const DEMO_CONFIG = {
   pageAccessToken: '',
   instagramAccountId: '',
 }
+
+const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', badge: 'Más económico · Gratis (Tier gratuito)', price: '~$0.10 / 1M tokens' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', badge: 'Balanceado · Tier gratuito', price: '~$0.30 / 1M tokens' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', badge: 'Máxima capacidad', price: '~$1.25 / 1M tokens' },
+]
+
+const OPENAI_MODELS = [
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini', badge: 'Más económico', price: '~$0.15 / 1M tokens' },
+  { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', badge: 'Balanceado', price: '~$0.40 / 1M tokens' },
+  { id: 'gpt-4o', label: 'GPT-4o', badge: 'Máxima capacidad', price: '~$2.50 / 1M tokens' },
+]
 
 function Section({ icon, title, children }) {
   return (
@@ -119,6 +135,10 @@ export default function Settings() {
       await api.put('/config', {
         systemPrompt: data.systemPrompt,
         aiModel: data.aiModel,
+        geminiModel: data.geminiModel || 'gemini-2.5-flash-lite',
+        openaiModel: data.openaiModel || 'gpt-4o-mini',
+        ...(data.geminiApiKey?.trim() ? { geminiApiKey: data.geminiApiKey.trim() } : {}),
+        ...(data.openaiApiKey?.trim() ? { openaiApiKey: data.openaiApiKey.trim() } : {}),
         autoReplyComments: Boolean(data.autoReplyComments),
         autoReplyDMs: Boolean(data.autoReplyDMs),
         language: data.language,
@@ -140,6 +160,7 @@ export default function Settings() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config'] })
       queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+      setForm((f) => ({ ...f, geminiApiKey: '', openaiApiKey: '' }))
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     },
@@ -285,11 +306,23 @@ export default function Settings() {
             />
           </Field>
 
-          <Field label="AI Model" hint="Selecciona el modelo de IA que procesará las respuestas.">
+          <Field label="Proveedor y Modelo de IA" hint="Elige la IA que responderá y el modelo según tu presupuesto.">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { id: 'gemini', label: 'Google Gemini', sub: 'Gemini 1.5 Flash — Fast & capable', emoji: '✨' },
-                { id: 'openai', label: 'OpenAI GPT-4o mini', sub: 'GPT-4o mini — Efficient & smart', emoji: '🤖' },
+                {
+                  id: 'gemini',
+                  label: 'Google Gemini',
+                  sub: GEMINI_MODELS.find((x) => x.id === (form.geminiModel || 'gemini-2.5-flash-lite'))?.label || 'Gemini 2.5 Flash-Lite',
+                  emoji: '✨',
+                  configured: config?.geminiApiKeyConfigured,
+                },
+                {
+                  id: 'openai',
+                  label: 'OpenAI',
+                  sub: OPENAI_MODELS.find((x) => x.id === (form.openaiModel || 'gpt-4o-mini'))?.label || 'GPT-4o mini',
+                  emoji: '🤖',
+                  configured: config?.openaiApiKeyConfigured,
+                },
               ].map((m) => (
                 <button
                   key={m.id}
@@ -302,13 +335,146 @@ export default function Settings() {
                   }`}
                 >
                   <span className="text-2xl">{m.emoji}</span>
-                  <div>
-                    <p className="text-sm font-semibold text-gray-900 dark:text-white">{m.label}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">{m.sub}</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold text-gray-900 dark:text-white">{m.label}</p>
+                      {m.configured && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300">
+                          API lista
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{m.sub}</p>
                   </div>
-                  {form.aiModel === m.id && <CheckCircle size={16} className="ml-auto text-purple-500" />}
+                  {form.aiModel === m.id && <CheckCircle size={16} className="ml-auto text-purple-500 flex-shrink-0" />}
                 </button>
               ))}
+            </div>
+
+            {/* Specific model selector with cost badges */}
+            <div className="mt-3 p-4 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2.5">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Modelo activo de {form.aiModel === 'openai' ? 'OpenAI' : 'Google Gemini'}
+              </p>
+              <div className="space-y-2">
+                {(form.aiModel === 'openai' ? OPENAI_MODELS : GEMINI_MODELS).map((modelOpt) => {
+                  const fieldName = form.aiModel === 'openai' ? 'openaiModel' : 'geminiModel'
+                  const currentModel =
+                    form[fieldName] ||
+                    (form.aiModel === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash-lite')
+                  const isSelected = currentModel === modelOpt.id
+                  return (
+                    <label
+                      key={modelOpt.id}
+                      className={`flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                        isSelected
+                          ? 'border-purple-500 bg-white dark:bg-gray-900 shadow-sm'
+                          : 'border-gray-200 dark:border-gray-700 hover:bg-white/60 dark:hover:bg-gray-900/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="radio"
+                          name="selectedSpecificModel"
+                          checked={isSelected}
+                          onChange={() => set(fieldName, modelOpt.id)}
+                          className="accent-purple-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                              {modelOpt.label}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                modelOpt.badge.includes('Más económico')
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                              }`}
+                            >
+                              {modelOpt.badge}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-mono text-gray-500 dark:text-gray-400 flex-shrink-0">
+                        {modelOpt.price}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Per-agent API Keys */}
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <Field
+                label={
+                  <span className="inline-flex items-center gap-2">
+                    Google Gemini API Key
+                    {config?.hasCustomGeminiKey ? (
+                      <span className="text-[11px] font-semibold text-green-600 dark:text-green-400">✓ Guardada</span>
+                    ) : config?.geminiApiKeyConfigured ? (
+                      <span className="text-[11px] text-gray-500">Usando clave del servidor</span>
+                    ) : null}
+                  </span>
+                }
+                hint={
+                  <>
+                    Gratis en{' '}
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-purple-600 dark:text-purple-400 underline"
+                    >
+                      aistudio.google.com
+                    </a>
+                  </>
+                }
+              >
+                <input
+                  type="password"
+                  value={form.geminiApiKey || ''}
+                  onChange={(e) => set('geminiApiKey', e.target.value)}
+                  placeholder={config?.hasCustomGeminiKey ? '•••••••• (dejar vacío para mantener)' : 'AIzaSy...'}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                />
+              </Field>
+
+              <Field
+                label={
+                  <span className="inline-flex items-center gap-2">
+                    OpenAI API Key
+                    {config?.hasCustomOpenaiKey ? (
+                      <span className="text-[11px] font-semibold text-green-600 dark:text-green-400">✓ Guardada</span>
+                    ) : config?.openaiApiKeyConfigured ? (
+                      <span className="text-[11px] text-gray-500">Usando clave del servidor</span>
+                    ) : null}
+                  </span>
+                }
+                hint={
+                  <>
+                    Obtén tu clave en{' '}
+                    <a
+                      href="https://platform.openai.com/api-keys"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-purple-600 dark:text-purple-400 underline"
+                    >
+                      platform.openai.com
+                    </a>
+                  </>
+                }
+              >
+                <input
+                  type="password"
+                  value={form.openaiApiKey || ''}
+                  onChange={(e) => set('openaiApiKey', e.target.value)}
+                  placeholder={config?.hasCustomOpenaiKey ? '•••••••• (dejar vacío para mantener)' : 'sk-...'}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                />
+              </Field>
             </div>
           </Field>
 

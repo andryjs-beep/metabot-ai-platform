@@ -1,51 +1,46 @@
 /**
  * src/services/openaiService.js
- * Wraps the OpenAI SDK (gpt-4o-mini) for chat completions.
+ * Wraps the OpenAI SDK for chat completions with per-tenant API key & model selection.
  */
 
 import OpenAI from 'openai';
 
-// Lazy-initialise to avoid crashing on startup if key is missing
-let openaiClient = null;
-
-const getClient = () => {
-  if (!openaiClient) {
-    if (!process.env.OPENAI_API_KEY) {
-      throw new Error('OPENAI_API_KEY is not set in environment variables.');
-    }
-    openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  }
-  return openaiClient;
-};
+const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
 /**
- * Generate a response using OpenAI gpt-4o-mini.
+ * Generate a response using OpenAI.
  *
- * @param {string} systemPrompt   - System-level instructions for the AI.
+ * @param {string} systemPrompt
  * @param {Array<{role: string, content: string}>} conversationHistory
- *   Previous messages (role: 'user' | 'assistant').
- * @param {string} userMessage    - The latest user message.
- * @returns {Promise<string>}     - The AI-generated reply text.
+ * @param {string} userMessage
+ * @param {{ apiKey?: string, model?: string }} options
+ * @returns {Promise<string>}
  */
 export const generateOpenAIResponse = async (
   systemPrompt,
   conversationHistory = [],
-  userMessage
+  userMessage,
+  options = {}
 ) => {
-  const client = getClient();
+  const apiKey = options.apiKey || process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    throw new Error('OPENAI_API_KEY is not configured.');
+  }
 
-  // Build messages array: system + history + new user turn
+  const client = new OpenAI({ apiKey });
+  const modelName = options.model || DEFAULT_OPENAI_MODEL;
+
   const messages = [
     { role: 'system', content: systemPrompt },
     ...conversationHistory.map((msg) => ({
-      role: msg.role, // already 'user' or 'assistant'
+      role: msg.role,
       content: msg.content || '',
     })),
     { role: 'user', content: userMessage },
   ];
 
   const completion = await client.chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: modelName,
     messages,
     max_tokens: 500,
     temperature: 0.7,

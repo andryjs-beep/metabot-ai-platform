@@ -1,58 +1,65 @@
 /**
  * src/services/geminiService.js
- * Wraps Google Gemini AI (gemini-1.5-flash) for chat completions.
+ * Wraps Google Gemini AI for chat completions with per-tenant API key & model selection.
  */
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
-// Lazy-initialise the client so the module can be imported even if the
-// key is not set (the route will return a helpful error at request time).
-let genAI = null;
-
-const getClient = () => {
-  if (!genAI) {
-    if (!process.env.GEMINI_API_KEY) {
-      throw new Error('GEMINI_API_KEY is not set in environment variables.');
-    }
-    genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-  }
-  return genAI;
-};
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+const LEGACY_MODELS = new Set(['gemini-1.5-flash', 'gemini-1.5-pro']);
 
 /**
  * Generate a response using Google Gemini.
  *
- * @param {string} systemPrompt   - Instructions that define the AI's persona.
+ * @param {string} systemPrompt
  * @param {Array<{role: string, content: string}>} conversationHistory
- *   Prior turns in the conversation (role: 'user' | 'assistant').
- * @param {string} userMessage    - The latest user message.
- * @returns {Promise<string>}     - The AI-generated reply text.
+ * @param {string} userMessage
+ * @param {{ apiKey?: string, model?: string }} options
+ * @returns {Promise<string>}
  */
 export const generateGeminiResponse = async (
   systemPrompt,
   conversationHistory = [],
-  userMessage
+  userMessage,
+  options = {}
 ) => {
-  const client = getClient();
-  const model = client.getGenerativeModel({
-    model: 'gemini-1.5-flash',
-    systemInstruction: systemPrompt,
-  });
+  const apiKey = options.apiKey || process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
 
-  // Build the contents array from history
-  // Gemini uses 'user' and 'model' roles (not 'assistant')
+  let modelName = options.model || DEFAULT_GEMINI_MODEL;
+  if (LEGACY_MODELS.has(modelName)) {
+    modelName = DEFAULT_GEMINI_MODEL;
+  }
+
+  const client = new GoogleGenerativeAI(apiKey);
   const contents = conversationHistory.map((msg) => ({
     role: msg.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: msg.content || '' }],
   }));
-
-  // Append the current user message
   contents.push({
     role: 'user',
     parts: [{ text: userMessage }],
   });
 
-  const result = await model.generateContent({ contents });
-  const response = result.response;
-  return response.text();
+  try {
+    const model = client.getGenerativeModel({
+      model: modelName,
+      systemInstruction: systemPrompt,
+    });
+    const result = await model.generateContent({ contents });
+    return result.response.text();
+  } catch (err) {
+    // Fallback to default economical model if selected model is unavailable/404
+    if (modelName !== DEFAULT_GEMINI_MODEL && /404|not found/i.test(err.message || '')) {
+      const fallbackModel = client.getGenerativeModel({
+        model: DEFAULT_GEMINI_MODEL,
+        systemInstruction: systemPrompt,
+      });
+      const result = await fallbackModel.generateContent({ contents });
+      return result.response.text();
+    }
+    throw err;
+  }
 };

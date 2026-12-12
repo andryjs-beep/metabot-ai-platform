@@ -13,6 +13,7 @@ import { generateAIResponse } from './aiService.js';
 import {
   findMatchingAutomation,
   executeCommentAutomation,
+  tryHandleButtonClickMessage,
 } from './automationService.js';
 import {
   replyToInstagramComment,
@@ -192,6 +193,15 @@ export const handleIncomingDM = async (webhookData) => {
     ) {
       return;
     }
+
+    // Handle button taps that Instagram delivers as text/quick_reply instead of postback
+    const handledButton = await tryHandleButtonClickMessage(
+      'instagram',
+      senderId,
+      msgText,
+      webhookData.message?.quick_reply?.payload || ''
+    );
+    if (handledButton) return;
 
     // Try to fetch user info (non-critical)
     const userInfo = await getUserInfo(senderId, 'instagram');

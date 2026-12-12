@@ -30,6 +30,24 @@ const botConfigSchema = new mongoose.Schema(
       default: 'gemini',
     },
 
+    // Specific model & per-user API keys
+    geminiModel: {
+      type: String,
+      default: 'gemini-2.5-flash-lite',
+    },
+    openaiModel: {
+      type: String,
+      default: 'gpt-4o-mini',
+    },
+    geminiApiKey: {
+      type: String,
+      default: '',
+    },
+    openaiApiKey: {
+      type: String,
+      default: '',
+    },
+
     // Auto-reply to Instagram/Facebook comments
     autoReplyComments: {
       type: Boolean,

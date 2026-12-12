@@ -13,6 +13,7 @@ import { generateAIResponse } from './aiService.js';
 import {
   findMatchingAutomation,
   executeCommentAutomation,
+  tryHandleButtonClickMessage,
 } from './automationService.js';
 import {
   replyToFacebookComment,
@@ -180,6 +181,15 @@ export const handleIncomingDM = async (webhookData) => {
     ) {
       return;
     }
+
+    // Handle button taps delivered as text/quick_reply instead of postback
+    const handledButton = await tryHandleButtonClickMessage(
+      'facebook',
+      senderId,
+      msgText,
+      webhookData.message?.quick_reply?.payload || ''
+    );
+    if (handledButton) return;
 
     // Fetch user profile (best-effort)
     const userInfo = await getUserInfo(senderId, 'facebook');
