@@ -211,10 +211,13 @@ export const handleIncomingDM = async (webhookData) => {
           ownerId,
           platform: 'facebook',
           userId: senderId,
-          userName,
-          userProfilePic,
         },
-        $set: { lastActivity: new Date(), isOpen: true },
+        $set: {
+          lastActivity: new Date(),
+          isOpen: true,
+          ...(userName !== 'Facebook User' && { userName }),
+          ...(userProfilePic && { userProfilePic }),
+        },
       },
       { upsert: true, new: true }
     );

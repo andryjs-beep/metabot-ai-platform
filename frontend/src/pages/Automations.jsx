@@ -200,9 +200,9 @@ export default function Automations() {
   }
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="flex flex-col lg:flex-row h-full overflow-y-auto lg:overflow-hidden">
       {/* Left Panel: Posts Selector */}
-      <div className="w-80 lg:w-96 flex-shrink-0 border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col">
+      <div className="w-full lg:w-80 xl:w-96 flex-shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col max-h-80 lg:max-h-none">
         <div className="p-4 border-b border-gray-100 dark:border-gray-800 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -305,9 +305,9 @@ export default function Automations() {
       </div>
 
       {/* Right Panel: ManyChat Flow Builder */}
-      <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-950 p-6 lg:p-8">
+      <div className="flex-1 min-w-0 lg:overflow-y-auto bg-gray-50 dark:bg-gray-950 p-4 sm:p-6 lg:p-8">
         {selectedPost ? (
-          <div className="max-w-5xl mx-auto space-y-6">
+          <div className="max-w-6xl mx-auto space-y-6">
             {/* Header */}
             <div className="flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-gray-900 p-5 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm">
               <div className="flex items-center gap-3 min-w-0 flex-1">

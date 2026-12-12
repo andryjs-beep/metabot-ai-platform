@@ -10,6 +10,7 @@ import {
   Moon,
   Wifi,
   LogOut,
+  X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 
@@ -22,21 +23,44 @@ const navItems = [
   { to: '/settings', icon: Settings, label: 'Settings' },
 ]
 
-export default function Sidebar({ dark, onToggleDark }) {
+export default function Sidebar({ dark, onToggleDark, mobileOpen = false, onCloseMobile }) {
   const { user, logout } = useAuth()
   return (
-    <aside className="flex flex-col w-64 min-h-screen bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-sm">
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 md:hidden"
+          onClick={onCloseMobile}
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 md:static flex flex-col w-64 min-h-screen bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-sm transform transition-transform duration-200 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
       {/* Logo */}
-      <div className="flex items-center gap-3 px-6 py-5 border-b border-gray-100 dark:border-gray-800">
-        <span className="text-2xl">🤖</span>
-        <div>
-          <span className="font-bold text-lg tracking-tight text-gray-900 dark:text-white">
-            MetaBot
-          </span>
-          <span className="ml-1 text-xs font-semibold text-purple-500 bg-purple-50 dark:bg-purple-900/30 px-1.5 py-0.5 rounded">
-            AI
-          </span>
+      <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100 dark:border-gray-800">
+        <div className="flex items-center gap-3">
+          <span className="text-2xl">🤖</span>
+          <div>
+            <span className="font-bold text-lg tracking-tight text-gray-900 dark:text-white">
+              MetaBot
+            </span>
+            <span className="ml-1 text-xs font-semibold text-purple-500 bg-purple-50 dark:bg-purple-900/30 px-1.5 py-0.5 rounded">
+              AI
+            </span>
+          </div>
         </div>
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="md:hidden p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+            aria-label="Cerrar menú"
+          >
+            <X size={18} />
+          </button>
+        )}
       </div>
 
       {/* Navigation */}
@@ -46,8 +70,9 @@ export default function Sidebar({ dark, onToggleDark }) {
             key={to}
             to={to}
             end={to === '/'}
+            onClick={() => onCloseMobile && onCloseMobile()}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
+              `flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-sm font-medium transition-all duration-150 ${
                 isActive
                   ? 'bg-gradient-to-r from-purple-500/10 to-pink-500/10 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800'
                   : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
@@ -116,5 +141,6 @@ export default function Sidebar({ dark, onToggleDark }) {
         )}
       </div>
     </aside>
+    </>
   )
 }

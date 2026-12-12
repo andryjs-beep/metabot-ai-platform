@@ -24,6 +24,52 @@ const validate = (req, res, next) => {
   next();
 };
 
+// ─── GET /activity — Real recent comments & DMs for Dashboard ─────────────────
+router.get('/activity', async (req, res, next) => {
+  try {
+    const ownerId = req.user.id;
+    const [recentComments, recentConvs] = await Promise.all([
+      Message.find({ ownerId, type: 'comment' })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean(),
+      Conversation.find({ ownerId })
+        .sort({ lastActivity: -1 })
+        .limit(8)
+        .lean(),
+    ]);
+
+    const items = [];
+    for (const c of recentComments) {
+      items.push({
+        id: `c_${c._id}`,
+        type: 'comment',
+        platform: c.platform,
+        user: c.userName || (c.platform === 'instagram' ? 'Instagram User' : 'Facebook User'),
+        text: c.content || '',
+        createdAt: c.createdAt,
+      });
+    }
+    for (const conv of recentConvs) {
+      const lastMsg = conv.messages?.[conv.messages.length - 1];
+      items.push({
+        id: `d_${conv._id}`,
+        type: 'dm',
+        platform: conv.platform,
+        user: conv.userName || (conv.platform === 'instagram' ? 'Instagram User' : 'Facebook User'),
+        text: lastMsg?.content || '(Sin mensajes)',
+        createdAt: conv.lastActivity || conv.updatedAt,
+      });
+    }
+
+    items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    res.json({ success: true, data: items.slice(0, 10) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // ─── GET /stats — MUST come before / to avoid confusion ──────────────────────
 router.get('/stats', async (req, res, next) => {
   try {

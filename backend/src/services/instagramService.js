@@ -73,7 +73,9 @@ export const handleIncomingComment = async (webhookData) => {
 
     const commentId = value.id;
     const userId = value.from?.id || 'unknown';
-    const userName = value.from?.name || 'Instagram User';
+    const userName = value.from?.username
+      ? `@${value.from.username}`
+      : value.from?.name || 'Instagram User';
     const text = value.text || '';
     const postId = value.media?.id || null;
 
@@ -211,7 +213,9 @@ export const handleIncomingDM = async (webhookData) => {
 
     // Try to fetch user info (non-critical)
     const userInfo = await getUserInfo(senderId, 'instagram');
-    const userName = userInfo?.name || 'Instagram User';
+    const userName = userInfo?.username
+      ? `@${userInfo.username}`
+      : userInfo?.name || 'Instagram User';
     const userProfilePic = userInfo?.profile_pic || null;
 
     const ownerId = getTenantOwnerId();
@@ -223,10 +227,13 @@ export const handleIncomingDM = async (webhookData) => {
           ownerId,
           platform: 'instagram',
           userId: senderId,
-          userName,
-          userProfilePic,
         },
-        $set: { lastActivity: new Date(), isOpen: true },
+        $set: {
+          lastActivity: new Date(),
+          isOpen: true,
+          ...(userName !== 'Instagram User' && { userName }),
+          ...(userProfilePic && { userProfilePic }),
+        },
       },
       { upsert: true, new: true }
     );

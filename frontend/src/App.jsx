@@ -11,10 +11,11 @@ import PrivacyPolicy from './pages/PrivacyPolicy.jsx'
 import DataDeletion from './pages/DataDeletion.jsx'
 import { useAuth } from './context/AuthContext.jsx'
 import { useState, useEffect } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Menu } from 'lucide-react'
 
 export default function App() {
   const { user, loading } = useAuth()
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [dark, setDark] = useState(() => {
     return localStorage.getItem('theme') === 'dark'
   })
@@ -51,8 +52,29 @@ export default function App() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50 dark:bg-gray-950">
-      <Sidebar dark={dark} onToggleDark={() => setDark((d) => !d)} />
-      <main className="flex-1 overflow-y-auto">
+      <Sidebar
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Mobile Top Bar */}
+        <header className="md:hidden flex items-center justify-between px-4 py-3 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+            aria-label="Abrir menú"
+          >
+            <Menu size={20} />
+          </button>
+          <span className="font-bold text-base text-gray-900 dark:text-white">
+            🤖 MetaBot <span className="text-purple-500">AI</span>
+          </span>
+          <div className="w-10" />
+        </header>
+        <main className="flex-1 overflow-y-auto overflow-x-hidden">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/automations" element={<Automations />} />
@@ -61,7 +83,8 @@ export default function App() {
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
-      </main>
+        </main>
+      </div>
     </div>
   )
 }

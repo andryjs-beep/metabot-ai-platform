@@ -77,7 +77,10 @@ const DEMO_PRODUCTS = [
 
 export default function Messages() {
   const [selectedId, setSelectedId] = useState('1')
+  const [mobileShowChat, setMobileShowChat] = useState(false)
   const [search, setSearch] = useState('')
+  const [platformFilter, setPlatformFilter] = useState('all')
+  const [dateFilter, setDateFilter] = useState('all')
   const [inputText, setInputText] = useState('')
   const [suggesting, setSuggesting] = useState(false)
   const [sending, setSending] = useState(false)
@@ -99,9 +102,23 @@ export default function Messages() {
 
   const list = Array.isArray(conversations) ? conversations : DEMO_CONVERSATIONS
   const productsList = Array.isArray(catalogData) ? catalogData : DEMO_PRODUCTS
-  const filtered = list.filter((c) =>
-    (c.userName || 'Usuario').toLowerCase().includes(search.toLowerCase())
-  )
+  const filtered = list.filter((c) => {
+    const matchesSearch = (c.userName || 'Usuario').toLowerCase().includes(search.toLowerCase())
+    const matchesPlatform = platformFilter === 'all' || c.platform === platformFilter
+    let matchesDate = true
+    if (dateFilter !== 'all' && c.lastActivity) {
+      const actDate = new Date(c.lastActivity)
+      const now = new Date()
+      if (dateFilter === 'today') {
+        matchesDate = actDate.toDateString() === now.toDateString()
+      } else if (dateFilter === '7d') {
+        matchesDate = now - actDate <= 7 * 24 * 60 * 60 * 1000
+      } else if (dateFilter === '30d') {
+        matchesDate = now - actDate <= 30 * 24 * 60 * 60 * 1000
+      }
+    }
+    return matchesSearch && matchesPlatform && matchesDate
+  })
   const selected = list.find((c) => (c._id || c.id) === selectedId) || list[0]
   const activeId = selected?._id || selected?.id || selectedId
 
@@ -175,18 +192,53 @@ export default function Messages() {
   return (
     <div className="flex h-full">
       {/* Left panel: conversation list */}
-      <div className="w-80 flex-shrink-0 border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col">
-        <div className="p-4 border-b border-gray-100 dark:border-gray-800">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white mb-3">Messages</h2>
+      <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-80 lg:w-96 flex-shrink-0 border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex-col`}>
+        <div className="p-4 border-b border-gray-100 dark:border-gray-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white">Messages</h2>
+            <span className="text-xs text-gray-400">{filtered.length} chats</span>
+          </div>
           <div className="relative">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search conversations..."
+              placeholder="Buscar por nombre..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-9 pr-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
             />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex flex-1 gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-xl">
+              {[
+                { id: 'all', label: 'Todas' },
+                { id: 'instagram', label: 'IG' },
+                { id: 'facebook', label: 'FB' },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPlatformFilter(p.id)}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    platformFilter === p.id
+                      ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <select
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 text-xs font-medium text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            >
+              <option value="all">Todas las fechas</option>
+              <option value="today">Hoy</option>
+              <option value="7d">Últimos 7 días</option>
+              <option value="30d">Últimos 30 días</option>
+            </select>
           </div>
         </div>
 
@@ -194,11 +246,14 @@ export default function Messages() {
           {filtered.map((conv) => {
             const convId = conv._id || conv.id
             const userName = conv.userName || 'Usuario'
-            const lastTime = conv.lastTime || (conv.lastActivity ? new Date(conv.lastActivity).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+            const lastTime = conv.lastTime || (conv.lastActivity ? new Date(conv.lastActivity).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
             return (
               <li key={convId}>
                 <button
-                  onClick={() => setSelectedId(convId)}
+                  onClick={() => {
+                    setSelectedId(convId)
+                    setMobileShowChat(true)
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors ${
                     activeId === convId
                       ? 'bg-purple-50 dark:bg-purple-900/20'
@@ -232,9 +287,16 @@ export default function Messages() {
 
       {/* Right panel: conversation view */}
       {selected ? (
-        <div className="flex-1 flex flex-col bg-gray-50 dark:bg-gray-950">
+        <div className={`${mobileShowChat ? 'flex' : 'hidden md:flex'} flex-1 flex-col bg-gray-50 dark:bg-gray-950 min-w-0`}>
           {/* Header */}
-          <div className="flex items-center gap-4 px-6 py-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 shadow-sm">
+          <div className="flex items-center gap-3 px-4 sm:px-6 py-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setMobileShowChat(false)}
+              className="md:hidden px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200"
+            >
+              ← Volver
+            </button>
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-white font-bold">
               {selected.userName[0]}
             </div>

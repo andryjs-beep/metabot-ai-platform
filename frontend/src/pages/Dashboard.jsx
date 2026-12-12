@@ -58,6 +58,12 @@ export default function Dashboard() {
     queryFn: () => api.get('/auth/meta-config').then((r) => r.data?.data ?? r.data),
   })
 
+  const { data: activityData, isLoading: activityLoading } = useQuery({
+    queryKey: ['recent-activity'],
+    queryFn: () => api.get('/config/activity').then((r) => r.data?.data ?? []),
+    refetchInterval: 15_000,
+  })
+
   const updateConfig = useMutation({
     mutationFn: (updates) => api.put('/config', updates),
     onMutate: async (updates) => {
@@ -187,26 +193,52 @@ export default function Dashboard() {
 
           {/* Recent Activity */}
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 shadow-sm">
-            <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800">
-              <h3 className="font-semibold text-gray-900 dark:text-white">Recent Activity</h3>
+            <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+              <h3 className="font-semibold text-gray-900 dark:text-white">Actividad reciente</h3>
+              <span className="text-xs text-gray-400">En tiempo real</span>
             </div>
-            <ul className="divide-y divide-gray-50 dark:divide-gray-800">
-              {DEMO_ACTIVITY.map((item) => (
-                <li key={item.id} className="flex items-start gap-4 px-6 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                  <div className="mt-0.5 w-8 h-8 rounded-full bg-gradient-to-br from-purple-100 to-pink-100 dark:from-purple-900/30 dark:to-pink-900/30 flex items-center justify-center text-sm font-semibold text-purple-600 dark:text-purple-400 flex-shrink-0">
-                    {item.user[0].toUpperCase()}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className="text-sm font-medium text-gray-900 dark:text-white">{item.user}</span>
-                      <PlatformBadge platform={item.platform} />
-                      <span className="text-xs text-gray-400 ml-auto">{item.time}</span>
-                    </div>
-                    <p className="text-sm text-gray-600 dark:text-gray-400 truncate">{item.text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            {activityLoading ? (
+              <div className="p-6 text-sm text-gray-400">Cargando actividad...</div>
+            ) : !activityData?.length ? (
+              <div className="p-6 text-sm text-gray-500 dark:text-gray-400">
+                Aún no hay actividad reciente. Cuando lleguen comentarios o mensajes nuevos aparecerán aquí.
+              </div>
+            ) : (
+              <ul className="divide-y divide-gray-50 dark:divide-gray-800">
+                {activityData.map((item) => {
+                  const timeLabel = item.createdAt
+                    ? new Date(item.createdAt).toLocaleString([], {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : ''
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex items-start gap-4 px-6 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                    >
+                      <div className="mt-0.5 w-8 h-8 rounded-full bg-gradient-to-br from-purple-100 to-pink-100 dark:from-purple-900/30 dark:to-pink-900/30 flex items-center justify-center text-sm font-semibold text-purple-600 dark:text-purple-400 flex-shrink-0">
+                        {(item.user || 'U')[0].toUpperCase()}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                          <span className="text-sm font-medium text-gray-900 dark:text-white truncate">
+                            {item.user}
+                          </span>
+                          <PlatformBadge platform={item.platform} />
+                          <span className="text-[11px] text-gray-400 ml-auto">{timeLabel}</span>
+                        </div>
+                        <p className="text-sm text-gray-600 dark:text-gray-400 truncate">
+                          {item.text}
+                        </p>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </div>
         </div>
 
@@ -220,7 +252,7 @@ export default function Dashboard() {
               <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Active Model</span>
             </div>
             {[
-              { id: 'gemini', label: 'Google Gemini', sub: 'Gemini 1.5 Flash', emoji: '✨' },
+              { id: 'gemini', label: 'Google Gemini', sub: 'Gemini 3.5 Flash-Lite', emoji: '✨' },
               { id: 'openai', label: 'OpenAI GPT-4o', sub: 'GPT-4o mini', emoji: '🤖' },
             ].map((m) => (
               <button
