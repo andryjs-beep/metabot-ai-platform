@@ -35,7 +35,7 @@ export default function Sidebar({ dark, onToggleDark, mobileOpen = false, onClos
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 md:static flex flex-col w-64 min-h-screen bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-sm transform transition-transform duration-200 ${
+        className={`fixed inset-y-0 left-0 z-50 md:static flex flex-col w-64 h-screen bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-sm transform transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -65,7 +65,7 @@ export default function Sidebar({ dark, onToggleDark, mobileOpen = false, onClos
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1">
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
         {navItems.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}

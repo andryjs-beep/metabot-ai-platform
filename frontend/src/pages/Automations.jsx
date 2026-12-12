@@ -67,7 +67,7 @@ const DEFAULT_FLOW = {
 export default function Automations() {
   const queryClient = useQueryClient()
   const [platformFilter, setPlatformFilter] = useState('all')
-  const [selectedPost, setSelectedPost] = useState(DEMO_POSTS[0])
+  const [selectedPost, setSelectedPost] = useState(null)
   const [flow, setFlow] = useState(DEFAULT_FLOW)
   const [saved, setSaved] = useState(false)
   const [localFlows, setLocalFlows] = useState({})
@@ -83,10 +83,18 @@ export default function Automations() {
     queryFn: () => api.get('/automations').then((r) => r.data?.data ?? []),
   })
 
-  const livePosts = postsResponse?.data?.length ? postsResponse.data : DEMO_POSTS
+  const livePosts = Array.isArray(postsResponse?.data) ? postsResponse.data : []
   const posts = livePosts.filter(
     (p) => platformFilter === 'all' || p.platform === platformFilter
   )
+
+  useEffect(() => {
+    if (posts.length > 0 && (!selectedPost || !posts.some((p) => p.postId === selectedPost.postId))) {
+      setSelectedPost(posts[0])
+    } else if (posts.length === 0 && selectedPost) {
+      setSelectedPost(null)
+    }
+  }, [posts, selectedPost])
 
   const automationsList = Array.isArray(savedAutomations) ? savedAutomations : []
 
@@ -237,9 +245,14 @@ export default function Automations() {
             ))}
           </div>
 
-          {!postsResponse?.data?.length && (
+          {postsLoading && (
+            <p className="text-xs text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 px-2.5 py-1.5 rounded-lg">
+              Cargando publicaciones desde Meta...
+            </p>
+          )}
+          {!postsLoading && !postsResponse?.data?.length && (
             <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1.5 rounded-lg space-y-1">
-              <p>Mostrando publicaciones demo. Conecta tu cuenta en Settings o publica un post para verlo aquí.</p>
+              <p>Sin publicaciones todavía. Conecta tu cuenta en Settings o publica un post para verlo aquí.</p>
               {postsResponse?.warnings?.length > 0 && (
                 <p className="text-[11px] opacity-85">{postsResponse.warnings.join(' | ')}</p>
               )}
