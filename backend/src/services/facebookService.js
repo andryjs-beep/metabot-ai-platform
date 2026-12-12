@@ -161,13 +161,19 @@ export const handleIncomingComment = async (webhookData) => {
  *
  * @param {object} webhookData - Parsed messaging entry object.
  */
+const parseMetaTimestamp = (ts) => {
+  if (!ts) return new Date();
+  const num = Number(ts);
+  if (!Number.isFinite(num)) return new Date();
+  const d = new Date(num > 1e12 ? num : num * 1000);
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+};
+
 export const handleIncomingDM = async (webhookData) => {
   try {
     const senderId = webhookData.sender?.id;
     const msgText = webhookData.message?.text || '';
-    const timestamp = webhookData.timestamp
-      ? new Date(webhookData.timestamp * 1000)
-      : new Date();
+    const timestamp = parseMetaTimestamp(webhookData.timestamp);
     const mediaUrl =
       webhookData.message?.attachments?.[0]?.payload?.url || null;
 
