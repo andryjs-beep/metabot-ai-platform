@@ -7,6 +7,8 @@ import Messages from './pages/Messages.jsx'
 import Catalog from './pages/Catalog.jsx'
 import Settings from './pages/Settings.jsx'
 import AuthPage from './pages/AuthPage.jsx'
+import PrivacyPolicy from './pages/PrivacyPolicy.jsx'
+import DataDeletion from './pages/DataDeletion.jsx'
 import { useAuth } from './context/AuthContext.jsx'
 import { useState, useEffect } from 'react'
 import { Loader2 } from 'lucide-react'
@@ -26,6 +28,14 @@ export default function App() {
       localStorage.setItem('theme', 'light')
     }
   }, [dark])
+
+  const pathname = window.location.pathname
+  if (pathname === '/privacy') {
+    return <PrivacyPolicy />
+  }
+  if (pathname === '/data-deletion') {
+    return <DataDeletion />
+  }
 
   if (loading) {
     return (
