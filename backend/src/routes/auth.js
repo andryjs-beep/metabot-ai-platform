@@ -469,15 +469,58 @@ router.get('/meta/callback', async (req, res) => {
               userAccessToken
             )}`;
             const pRes = await fetch(pUrl);
-            const pData = await pRes.json();
-            if (pRes.ok && pData?.id) {
+            let pData = await pRes.json();
+
+            if (!pRes.ok || !pData?.id) {
+              // Retry without instagram_business_account field in case IG field caused the error
+              const pBasicUrl = `${GRAPH_BASE_URL}/${pid}?fields=id,name,access_token&access_token=${encodeURIComponent(
+                userAccessToken
+              )}`;
+              const pBasicRes = await fetch(pBasicUrl);
+              const pBasicData = await pBasicRes.json();
+              if (pBasicRes.ok && pBasicData?.id) {
+                pData = pBasicData;
+              } else if (pData?.error?.message) {
+                debugDiagnostic += ` [Page ${pid}: ${pData.error.message}]`;
+              }
+            }
+
+            if (pData?.id) {
+              if (!pData.access_token) {
+                pData.access_token = userAccessToken;
+              }
               rawPages.push(pData);
-            } else if (pData?.error?.message) {
-              debugDiagnostic += ` [Page ${pid}: ${pData.error.message}]`;
             }
           }
         } else {
           debugDiagnostic = ' [Sin target_ids en granular_scopes]';
+        }
+
+        // Attach IG ID from granular_scopes if page didn't return instagram_business_account
+        const igIds = [
+          ...new Set(
+            granular
+              .filter((g) => g.scope?.startsWith('instagram_') && Array.isArray(g.target_ids))
+              .flatMap((g) => g.target_ids)
+          ),
+        ];
+        if (rawPages.length === 1 && !rawPages[0].instagram_business_account?.id && igIds.length > 0) {
+          try {
+            const igRes = await fetch(
+              `${GRAPH_BASE_URL}/${igIds[0]}?fields=id,username&access_token=${encodeURIComponent(
+                userAccessToken
+              )}`
+            );
+            const igData = await igRes.json();
+            if (igRes.ok && igData?.id) {
+              rawPages[0].instagram_business_account = {
+                id: igData.id,
+                username: igData.username || '',
+              };
+            }
+          } catch {
+            // ignore IG lookup fallback error
+          }
         }
       } catch (dbgErr) {
         debugDiagnostic = ` [debug_token: ${dbgErr.message}]`;

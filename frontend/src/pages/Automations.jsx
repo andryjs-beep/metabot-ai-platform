@@ -238,9 +238,12 @@ export default function Automations() {
           </div>
 
           {!postsResponse?.data?.length && (
-            <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1.5 rounded-lg">
-              Mostrando publicaciones demo. Conecta tu token en Settings para cargar tus posts reales.
-            </p>
+            <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2.5 py-1.5 rounded-lg space-y-1">
+              <p>Mostrando publicaciones demo. Conecta tu cuenta en Settings o publica un post para verlo aquí.</p>
+              {postsResponse?.warnings?.length > 0 && (
+                <p className="text-[11px] opacity-85">{postsResponse.warnings.join(' | ')}</p>
+              )}
+            </div>
           )}
         </div>
 
