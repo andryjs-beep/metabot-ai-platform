@@ -108,6 +108,9 @@ const processWebhookEvent = async (body) => {
           console.warn(`⚠️  No tenant found for Instagram entry.id=${entry.id}`);
           continue;
         }
+        console.log(
+          `🔍 [IG entry=${entry.id}] changes=${(entry.changes || []).map((c) => c.field).join(',') || 'none'} messaging=${entry.messaging?.length || 0}`
+        );
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Instagram Comments & Messages delivered via "changes" array
