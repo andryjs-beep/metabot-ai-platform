@@ -12,6 +12,8 @@
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import Automation from '../models/Automation.js';
+import User from '../models/User.js';
+import { PLAN_LIMITS } from './admin.js';
 import { getInstagramPosts, getFacebookPosts } from '../services/metaApi.js';
 
 const router = Router();
@@ -97,6 +99,20 @@ router.post(
         commentReplies,
         dmFlow,
       } = req.body;
+
+      const existing = await Automation.findOne({ ownerId: req.user.id, platform, postId }).lean();
+      if (!existing && req.user.role !== 'admin') {
+        const userDoc = await User.findById(req.user.id).select('plan').lean();
+        const plan = userDoc?.plan || 'free';
+        const limit = PLAN_LIMITS[plan]?.maxAutomations ?? 2;
+        const currentCount = await Automation.countDocuments({ ownerId: req.user.id });
+        if (currentCount >= limit) {
+          return res.status(403).json({
+            success: false,
+            error: `Tu plan (${PLAN_LIMITS[plan]?.label || 'Gratis'}) permite máximo ${limit} automatizaciones. Actualiza tu plan para crear más.`,
+          });
+        }
+      }
 
       const cleanReplies = Array.isArray(commentReplies)
         ? commentReplies.map((r) => String(r).trim()).filter(Boolean).slice(0, 10)

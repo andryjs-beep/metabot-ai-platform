@@ -29,6 +29,11 @@ const userSchema = new mongoose.Schema(
       enum: ['user', 'admin'],
       default: 'user',
     },
+    plan: {
+      type: String,
+      enum: ['free', 'pro', 'agency'],
+      default: 'free',
+    },
     isActive: {
       type: Boolean,
       default: true,

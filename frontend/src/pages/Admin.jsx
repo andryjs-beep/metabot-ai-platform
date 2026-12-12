@@ -17,6 +17,13 @@ export default function Admin() {
     },
   })
 
+  const planMutation = useMutation({
+    mutationFn: ({ id, plan }) => api.put(`/admin/users/${id}/plan`, { plan }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    },
+  })
+
   if (isLoading) {
     return (
       <div className="p-8 flex items-center justify-center min-h-64">
@@ -63,6 +70,7 @@ export default function Admin() {
             <tr className="border-b border-gray-100 dark:border-gray-800 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">
               <th className="px-5 py-3.5">Cliente</th>
               <th className="px-5 py-3.5">Rol</th>
+              <th className="px-5 py-3.5">Plan / Uso</th>
               <th className="px-5 py-3.5">Redes conectadas</th>
               <th className="px-5 py-3.5">Registro</th>
               <th className="px-5 py-3.5">Estado</th>
@@ -86,6 +94,23 @@ export default function Admin() {
                   >
                     {u.role}
                   </span>
+                </td>
+                <td className="px-5 py-4">
+                  <div className="space-y-1">
+                    <select
+                      value={u.plan || 'free'}
+                      onChange={(e) => planMutation.mutate({ id: u.id, plan: e.target.value })}
+                      disabled={planMutation.isPending}
+                      className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-semibold text-gray-800 dark:text-gray-200"
+                    >
+                      <option value="free">Gratis (máx 2 flujos)</option>
+                      <option value="pro">Pro (máx 15 flujos)</option>
+                      <option value="agency">Agencia (Ilimitado)</option>
+                    </select>
+                    <p className="text-[11px] text-gray-400">
+                      Uso: {u.automationsUsed ?? 0} / {u.maxAutomations === null || u.maxAutomations > 9999 ? '∞' : u.maxAutomations} flujos
+                    </p>
+                  </div>
                 </td>
                 <td className="px-5 py-4 text-xs text-gray-600 dark:text-gray-300">
                   {u.pageName ? (
