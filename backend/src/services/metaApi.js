@@ -4,26 +4,52 @@
  * All calls use the PAGE_ACCESS_TOKEN from env (or DB override).
  */
 
+import BotConfig from '../models/BotConfig.js';
+
 const GRAPH_API_VERSION = 'v21.0';
 const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
 /**
- * Returns the page access token — prefers the env var,
- * but can be overridden by passing a token explicitly.
+ * Resolves Meta credentials from DB (connected via OAuth/Settings) first,
+ * falling back to environment variables.
  */
-const getToken = (override = null) => {
-  const token = override || process.env.META_PAGE_ACCESS_TOKEN;
+const resolveMetaCredentials = async () => {
+  try {
+    const config = await BotConfig.getSingleton();
+    return {
+      pageAccessToken: config.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || '',
+      instagramAccountId: config.metaInstagramAccountId || process.env.META_INSTAGRAM_ACCOUNT_ID || '',
+    };
+  } catch {
+    return {
+      pageAccessToken: process.env.META_PAGE_ACCESS_TOKEN || '',
+      instagramAccountId: process.env.META_INSTAGRAM_ACCOUNT_ID || '',
+    };
+  }
+};
+
+const getToken = async (override = null) => {
+  const token = override || (await resolveMetaCredentials()).pageAccessToken;
   if (!token) {
     throw new Error('META_PAGE_ACCESS_TOKEN is not configured.');
   }
   return token;
 };
 
+const getIgAccountId = async () => {
+  const { instagramAccountId } = await resolveMetaCredentials();
+  if (!instagramAccountId) {
+    throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+  }
+  return instagramAccountId;
+};
+
 /**
  * Generic POST helper for Graph API calls.
  */
 const graphPost = async (endpoint, body, token) => {
-  const url = `${BASE_URL}/${endpoint}?access_token=${getToken(token)}`;
+  const resolvedToken = await getToken(token);
+  const url = `${BASE_URL}/${endpoint}?access_token=${resolvedToken}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -44,8 +70,9 @@ const graphPost = async (endpoint, body, token) => {
  * Generic GET helper for Graph API calls.
  */
 const graphGet = async (endpoint, params = {}, token) => {
+  const resolvedToken = await getToken(token);
   const qs = new URLSearchParams({
-    access_token: getToken(token),
+    access_token: resolvedToken,
     ...params,
   }).toString();
 
@@ -71,8 +98,7 @@ const graphGet = async (endpoint, params = {}, token) => {
  * @param {string} message      - Text message to send.
  */
 export const sendInstagramDM = async (recipientId, message) => {
-  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
-  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+  const igAccountId = await getIgAccountId();
 
   return graphPost(`${igAccountId}/messages`, {
     recipient: { id: recipientId },
@@ -87,8 +113,7 @@ export const sendInstagramDM = async (recipientId, message) => {
  * @param {string} imageUrl     - Publicly accessible image URL.
  */
 export const sendInstagramImageDM = async (recipientId, imageUrl) => {
-  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
-  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+  const igAccountId = await getIgAccountId();
 
   return graphPost(`${igAccountId}/messages`, {
     recipient: { id: recipientId },
@@ -177,8 +202,7 @@ export const sendButtonDM = async (
     : { text };
 
   if (platform === 'instagram') {
-    const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
-    if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+    const igAccountId = await getIgAccountId();
     return graphPost(`${igAccountId}/messages`, {
       recipient: recipientObj,
       message: messagePayload,
@@ -199,8 +223,7 @@ export const sendButtonDM = async (
  * @param {number} limit
  */
 export const getInstagramPosts = async (limit = 20) => {
-  const igAccountId = process.env.META_INSTAGRAM_ACCOUNT_ID;
-  if (!igAccountId) throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+  const igAccountId = await getIgAccountId();
 
   const data = await graphGet(`${igAccountId}/media`, {
     fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',

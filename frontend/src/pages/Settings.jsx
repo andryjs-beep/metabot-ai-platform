@@ -11,6 +11,10 @@ import {
   Key,
   BookOpen,
   ExternalLink,
+  AlertCircle,
+  Unlink,
+  Facebook,
+  Instagram,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import ToggleSwitch from '../components/ToggleSwitch.jsx'
@@ -57,6 +61,9 @@ export default function Settings() {
   const [saved, setSaved] = useState(false)
   const [form, setForm] = useState(DEMO_CONFIG)
   const [copied, setCopied] = useState(false)
+  const [copiedOAuth, setCopiedOAuth] = useState(false)
+  const [metaNotice, setMetaNotice] = useState(null)
+  const [connectingMeta, setConnectingMeta] = useState(false)
 
   const { data: config, isLoading } = useQuery({
     queryKey: ['config'],
@@ -72,6 +79,27 @@ export default function Settings() {
   useEffect(() => {
     if (config) setForm((f) => ({ ...f, ...config }))
   }, [config])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const connected = params.get('meta_connected')
+    const metaErr = params.get('meta_error')
+    const pagesCount = params.get('pages')
+
+    if (connected === '1') {
+      setMetaNotice({
+        type: 'success',
+        text: pagesCount && Number(pagesCount) > 1
+          ? `¡Conectado! Se encontraron ${pagesCount} Fanpages. Puedes elegir la página activa abajo.`
+          : '¡Fanpage e Instagram conectados correctamente!',
+      })
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+      window.history.replaceState({}, '', window.location.pathname)
+    } else if (metaErr) {
+      setMetaNotice({ type: 'error', text: metaErr })
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+  }, [queryClient])
 
   useEffect(() => {
     if (metaConfig) {
@@ -101,6 +129,7 @@ export default function Settings() {
       if (data.pageAccessToken) metaUpdates.pageAccessToken = data.pageAccessToken
       if (data.instagramAccountId) metaUpdates.instagramAccountId = data.instagramAccountId
       if (data.metaAppId) metaUpdates.appId = data.metaAppId
+      if (data.metaAppSecret) metaUpdates.appSecret = data.metaAppSecret
       if (data.verifyToken) metaUpdates.verifyToken = data.verifyToken
 
       if (Object.keys(metaUpdates).length > 0) {
@@ -121,6 +150,79 @@ export default function Settings() {
   })
 
   const handleSave = () => saveConfig.mutate(form)
+
+  const selectPageMutation = useMutation({
+    mutationFn: (pageId) => api.post('/auth/meta/select-page', { pageId }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+      setMetaNotice({
+        type: 'success',
+        text: res.data?.message || 'Fanpage actualizada correctamente.',
+      })
+    },
+    onError: (err) => {
+      setMetaNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'No se pudo cambiar la Fanpage.',
+      })
+    },
+  })
+
+  const disconnectMutation = useMutation({
+    mutationFn: () => api.post('/auth/meta/disconnect'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+      setMetaNotice({ type: 'success', text: 'Cuenta de Meta desconectada.' })
+    },
+    onError: (err) => {
+      setMetaNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'No se pudo desconectar la cuenta.',
+      })
+    },
+  })
+
+  const handleConnectMeta = async () => {
+    setMetaNotice(null)
+    setConnectingMeta(true)
+    try {
+      // Save App ID / App Secret first if typed in the form
+      const appUpdates = {}
+      if (form.metaAppId) appUpdates.appId = form.metaAppId
+      if (form.metaAppSecret) appUpdates.appSecret = form.metaAppSecret
+      if (form.verifyToken) appUpdates.verifyToken = form.verifyToken
+      if (Object.keys(appUpdates).length > 0) {
+        await api.post('/auth/meta-config', appUpdates)
+      }
+
+      const res = await api.get('/auth/meta/login')
+      const authUrl = res.data?.data?.authUrl
+      if (!authUrl) {
+        throw new Error('No se recibió la URL de inicio de sesión de Facebook.')
+      }
+      window.location.href = authUrl
+    } catch (err) {
+      const apiMsg = err.response?.data?.error
+      const isNetworkOrServerDown = !err.response || err.response.status >= 500
+      setMetaNotice({
+        type: 'error',
+        text:
+          apiMsg ||
+          (isNetworkOrServerDown
+            ? 'Para conectar con Facebook primero debes encender el backend y conectar MongoDB Atlas (Paso 2).'
+            : err.message),
+      })
+      setConnectingMeta(false)
+    }
+  }
+
+  const copyOAuthUrl = () => {
+    const url = metaConfig?.oauthCallbackUrl || 'http://localhost:3000/api/auth/meta/callback'
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedOAuth(true)
+      setTimeout(() => setCopiedOAuth(false), 2000)
+    })
+  }
 
   const copyToken = () => {
     navigator.clipboard.writeText(form.verifyToken).then(() => {
@@ -278,6 +380,143 @@ export default function Settings() {
       {/* Meta API Credentials */}
       <Section icon="🔑" title="Meta API Credentials">
         <div className="space-y-5">
+          {/* Automatic OAuth Connection Card */}
+          <div className="p-5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-gradient-to-br from-blue-50 to-indigo-50/60 dark:from-blue-950/40 dark:to-indigo-950/30 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-white">
+                    <Facebook size={16} className="text-blue-600 dark:text-blue-400" />
+                    <Instagram size={16} className="text-pink-600 dark:text-pink-400" />
+                    Conexión automática con Facebook e Instagram
+                  </span>
+                  {(metaConfig?.page?.configured || metaConfig?.pageAccessToken?.configured) && (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300">
+                      Conectado
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-600 dark:text-gray-300">
+                  Inicia sesión con tu cuenta de Facebook para detectar tus Fanpages y tu Instagram profesional automáticamente.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={handleConnectMeta}
+                  disabled={connectingMeta}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-60"
+                >
+                  {connectingMeta ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Facebook size={16} />
+                  )}
+                  {metaConfig?.pageAccessToken?.configured
+                    ? 'Reconectar cuenta'
+                    : 'Conectar con Facebook'}
+                </button>
+
+                {metaConfig?.pageAccessToken?.configured && (
+                  <button
+                    type="button"
+                    onClick={() => disconnectMutation.mutate()}
+                    disabled={disconnectMutation.isPending}
+                    title="Desconectar cuenta"
+                    className="p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                  >
+                    <Unlink size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {metaNotice && (
+              <div
+                className={`flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium ${
+                  metaNotice.type === 'success'
+                    ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200'
+                    : 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
+                }`}
+              >
+                {metaNotice.type === 'success' ? (
+                  <CheckCircle size={15} className="mt-0.5 flex-shrink-0" />
+                ) : (
+                  <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                )}
+                <span>{metaNotice.text}</span>
+              </div>
+            )}
+
+            {(metaConfig?.page?.name || metaConfig?.instagramAccountId?.value) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="p-3 rounded-xl bg-white/80 dark:bg-gray-900/70 border border-blue-100 dark:border-blue-900/50">
+                  <p className="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400 font-semibold">
+                    Fanpage activa
+                  </p>
+                  <p className="text-sm font-semibold text-gray-900 dark:text-white mt-0.5">
+                    {metaConfig?.page?.name || 'Página conectada'}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-white/80 dark:bg-gray-900/70 border border-blue-100 dark:border-blue-900/50">
+                  <p className="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400 font-semibold">
+                    Instagram vinculado
+                  </p>
+                  <p className="text-sm font-semibold text-gray-900 dark:text-white mt-0.5">
+                    {metaConfig?.instagramAccountId?.username
+                      ? `@${metaConfig.instagramAccountId.username}`
+                      : metaConfig?.instagramAccountId?.value || 'Sin Instagram vinculado'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {metaConfig?.availablePages?.length > 1 && (
+              <Field
+                label="Cambiar Fanpage activa"
+                hint="Se encontraron varias Fanpages en tu cuenta. Elige con cuál responder."
+              >
+                <select
+                  value={metaConfig?.page?.id || ''}
+                  onChange={(e) => selectPageMutation.mutate(e.target.value)}
+                  disabled={selectPageMutation.isPending}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {metaConfig.availablePages.map((p) => (
+                    <option key={p.pageId} value={p.pageId}>
+                      {p.pageName}
+                      {p.instagramUsername
+                        ? ` (@${p.instagramUsername})`
+                        : p.instagramAccountId
+                          ? ` (IG: ${p.instagramAccountId})`
+                          : ' (Solo Facebook)'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs text-gray-600 dark:text-gray-400">
+              <span>
+                URL de redirección OAuth para Meta for Developers:
+              </span>
+              <div className="flex items-center gap-1.5">
+                <code className="px-2 py-1 rounded bg-white/80 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 font-mono text-[11px] text-purple-700 dark:text-purple-300">
+                  {metaConfig?.oauthCallbackUrl || 'http://localhost:3000/api/auth/meta/callback'}
+                </code>
+                <button
+                  type="button"
+                  onClick={copyOAuthUrl}
+                  title="Copiar URL OAuth"
+                  className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500"
+                >
+                  {copiedOAuth ? <CheckCircle size={13} className="text-green-500" /> : <Copy size={13} />}
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="flex items-start gap-3 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800">
             <Key size={16} className="text-blue-500 mt-0.5 flex-shrink-0" />
             <p className="text-sm text-blue-700 dark:text-blue-300">

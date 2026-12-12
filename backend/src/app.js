@@ -20,6 +20,7 @@ import configRoutes from './routes/config.js';
 import automationsRoutes from './routes/automations.js';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 
 // ─── MongoDB Connection ────────────────────────────────────────────────────────

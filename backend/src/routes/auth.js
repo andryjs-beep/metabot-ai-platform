@@ -1,16 +1,88 @@
 /**
  * src/routes/auth.js
- * Meta integration status and credential management.
+ * Meta integration status, credential management, and Facebook/Instagram OAuth flow.
  *
- * GET  /api/auth/meta-config → Returns which tokens are configured (not values)
- * POST /api/auth/meta-config → Save/update Meta credentials in BotConfig
+ * GET  /api/auth/meta-config       → Returns which tokens & connected pages are configured (never secret values)
+ * POST /api/auth/meta-config       → Save/update Meta credentials in BotConfig
+ * GET  /api/auth/meta/login        → Generates Facebook Login OAuth URL for connecting Fanpages & Instagram
+ * GET  /api/auth/meta/callback     → Handles OAuth callback, exchanges tokens, fetches Fanpages + IG accounts
+ * POST /api/auth/meta/select-page  → Selects active Fanpage (and its linked Instagram account)
+ * POST /api/auth/meta/disconnect   → Disconnects saved Fanpage & Instagram tokens
  */
 
+import crypto from 'crypto';
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import BotConfig from '../models/BotConfig.js';
 
 const router = Router();
+
+const GRAPH_API_VERSION = 'v21.0';
+const GRAPH_BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
+const OAUTH_DIALOG_URL = `https://www.facebook.com/${GRAPH_API_VERSION}/dialog/oauth`;
+
+const META_OAUTH_SCOPES = [
+  'pages_show_list',
+  'pages_read_engagement',
+  'pages_manage_metadata',
+  'pages_messaging',
+  'instagram_basic',
+  'instagram_manage_comments',
+  'instagram_manage_messages',
+].join(',');
+
+// In-memory store for short-lived OAuth state tokens (10 min TTL)
+const oauthStates = new Map();
+
+const pruneExpiredStates = () => {
+  const now = Date.now();
+  for (const [key, entry] of oauthStates.entries()) {
+    if (now - entry.createdAt > 10 * 60 * 1000) {
+      oauthStates.delete(key);
+    }
+  }
+};
+
+const getBackendBaseUrl = (req) => {
+  if (process.env.BACKEND_URL) {
+    return process.env.BACKEND_URL.replace(/\/+$/, '');
+  }
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${req.get('host')}`;
+};
+
+const getFrontendBaseUrl = (req) => {
+  if (process.env.FRONTEND_URL) {
+    return process.env.FRONTEND_URL.replace(/\/+$/, '');
+  }
+  const origin = req.get('origin');
+  if (origin) return origin.replace(/\/+$/, '');
+  return 'http://localhost:5173';
+};
+
+const sanitizePagesForClient = (pages = []) =>
+  pages.map((p) => ({
+    pageId: p.pageId,
+    pageName: p.pageName,
+    instagramAccountId: p.instagramAccountId || '',
+    instagramUsername: p.instagramUsername || '',
+  }));
+
+const subscribePageBestEffort = async (pageId, pageAccessToken) => {
+  try {
+    const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscribed_fields: ['messages', 'messaging_postbacks', 'feed'],
+        access_token: pageAccessToken,
+      }),
+    });
+  } catch {
+    // Best-effort only: webhooks may not be verified on Meta App yet
+  }
+};
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -21,50 +93,57 @@ const validate = (req, res, next) => {
 };
 
 // ─── GET /meta-config ─────────────────────────────────────────────────────────
-/**
- * Returns which credentials are configured — never the actual token values.
- * This is safe to expose to a logged-in admin dashboard.
- */
 router.get('/meta-config', async (req, res, next) => {
   try {
     const config = await BotConfig.getSingleton();
 
-    // Check env vars first, then fall back to DB-stored values
-    const pageAccessToken =
-      process.env.META_PAGE_ACCESS_TOKEN || config.metaPageAccessToken;
+    const pageAccessToken = config.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN;
     const instagramAccountId =
-      process.env.META_INSTAGRAM_ACCOUNT_ID || config.metaInstagramAccountId;
-    const appId = process.env.META_APP_ID || config.metaAppId;
-    const verifyToken = process.env.META_VERIFY_TOKEN || config.metaVerifyToken;
+      config.metaInstagramAccountId || process.env.META_INSTAGRAM_ACCOUNT_ID;
+    const appId = config.metaAppId || process.env.META_APP_ID;
+    const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
+    const verifyToken = config.metaVerifyToken || process.env.META_VERIFY_TOKEN;
 
     res.json({
       success: true,
       data: {
         pageAccessToken: {
           configured: Boolean(pageAccessToken),
-          source: process.env.META_PAGE_ACCESS_TOKEN ? 'env' : 'db',
+          source: config.metaPageAccessToken ? 'db' : 'env',
         },
         instagramAccountId: {
           configured: Boolean(instagramAccountId),
-          value: instagramAccountId || null, // safe to expose the ID (not a secret)
-          source: process.env.META_INSTAGRAM_ACCOUNT_ID ? 'env' : 'db',
+          value: instagramAccountId || null,
+          username: config.metaInstagramUsername || null,
+          source: config.metaInstagramAccountId ? 'db' : 'env',
         },
+        page: {
+          configured: Boolean(config.metaPageId || pageAccessToken),
+          id: config.metaPageId || null,
+          name: config.metaPageName || null,
+        },
+        availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
           configured: Boolean(appId),
           value: appId || null,
-          source: process.env.META_APP_ID ? 'env' : 'db',
+          source: config.metaAppId ? 'db' : 'env',
+        },
+        appSecret: {
+          configured: Boolean(appSecret),
+          source: config.metaAppSecret ? 'db' : 'env',
         },
         verifyToken: {
           configured: Boolean(verifyToken),
-          source: process.env.META_VERIFY_TOKEN ? 'env' : 'db',
+          source: config.metaVerifyToken ? 'db' : 'env',
         },
+        oauthCallbackUrl: `${getBackendBaseUrl(req)}/api/auth/meta/callback`,
         geminiApiKey: { configured: Boolean(process.env.GEMINI_API_KEY), source: 'env' },
         openaiApiKey: { configured: Boolean(process.env.OPENAI_API_KEY), source: 'env' },
         cloudinary: {
           configured: Boolean(
             process.env.CLOUDINARY_CLOUD_NAME &&
-            process.env.CLOUDINARY_API_KEY &&
-            process.env.CLOUDINARY_API_SECRET
+              process.env.CLOUDINARY_API_KEY &&
+              process.env.CLOUDINARY_API_SECRET
           ),
           source: 'env',
         },
@@ -76,27 +155,25 @@ router.get('/meta-config', async (req, res, next) => {
 });
 
 // ─── POST /meta-config ────────────────────────────────────────────────────────
-/**
- * Store Meta credentials in BotConfig (useful when env vars are not available).
- * In production you'd want authentication middleware protecting this route.
- */
 router.post(
   '/meta-config',
   [
     body('pageAccessToken').optional().isString(),
     body('instagramAccountId').optional().isString(),
     body('appId').optional().isString(),
+    body('appSecret').optional().isString(),
     body('verifyToken').optional().isString(),
   ],
   validate,
   async (req, res, next) => {
     try {
-      const { pageAccessToken, instagramAccountId, appId, verifyToken } = req.body;
+      const { pageAccessToken, instagramAccountId, appId, appSecret, verifyToken } = req.body;
 
       const updates = {};
       if (pageAccessToken !== undefined) updates.metaPageAccessToken = pageAccessToken;
       if (instagramAccountId !== undefined) updates.metaInstagramAccountId = instagramAccountId;
       if (appId !== undefined) updates.metaAppId = appId;
+      if (appSecret !== undefined) updates.metaAppSecret = appSecret;
       if (verifyToken !== undefined) updates.metaVerifyToken = verifyToken;
 
       const config = await BotConfig.findOneAndUpdate(
@@ -112,6 +189,7 @@ router.post(
           pageAccessTokenSet: Boolean(config.metaPageAccessToken),
           instagramAccountIdSet: Boolean(config.metaInstagramAccountId),
           appIdSet: Boolean(config.metaAppId),
+          appSecretSet: Boolean(config.metaAppSecret),
           verifyTokenSet: Boolean(config.metaVerifyToken),
         },
       });
@@ -120,5 +198,243 @@ router.post(
     }
   }
 );
+
+// ─── GET /meta/login ──────────────────────────────────────────────────────────
+router.get('/meta/login', async (req, res, next) => {
+  try {
+    pruneExpiredStates();
+    const config = await BotConfig.getSingleton();
+
+    const appId = config.metaAppId || process.env.META_APP_ID;
+    const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
+
+    if (!appId || !appSecret) {
+      return res.status(400).json({
+        success: false,
+        error:
+          'Primero configura tu Meta App ID y Meta App Secret en Settings (o en las variables de entorno del servidor).',
+      });
+    }
+
+    const redirectUri = `${getBackendBaseUrl(req)}/api/auth/meta/callback`;
+    const frontendUrl = getFrontendBaseUrl(req);
+    const state = crypto.randomBytes(24).toString('hex');
+
+    oauthStates.set(state, {
+      createdAt: Date.now(),
+      redirectUri,
+      frontendUrl,
+    });
+
+    const params = new URLSearchParams({
+      client_id: appId,
+      redirect_uri: redirectUri,
+      state,
+      scope: META_OAUTH_SCOPES,
+      response_type: 'code',
+      auth_type: 'rerequest',
+    });
+
+    const authUrl = `${OAUTH_DIALOG_URL}?${params.toString()}`;
+
+    if (req.query.redirect === '1') {
+      return res.redirect(authUrl);
+    }
+
+    res.json({
+      success: true,
+      data: { authUrl, redirectUri },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── GET /meta/callback ───────────────────────────────────────────────────────
+router.get('/meta/callback', async (req, res) => {
+  const { code, state, error, error_description: errorDescription } = req.query;
+  const stateEntry = state ? oauthStates.get(state) : null;
+  if (state) oauthStates.delete(state);
+
+  const frontendUrl = stateEntry?.frontendUrl || getFrontendBaseUrl(req);
+  const redirectWithError = (msg) =>
+    res.redirect(`${frontendUrl}/settings?meta_error=${encodeURIComponent(msg)}`);
+
+  if (error) {
+    return redirectWithError(errorDescription || error);
+  }
+
+  if (!code || !stateEntry) {
+    return redirectWithError('Sesión de inicio de sesión inválida o expirada. Intenta nuevamente.');
+  }
+
+  try {
+    const config = await BotConfig.getSingleton();
+    const appId = config.metaAppId || process.env.META_APP_ID;
+    const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
+
+    if (!appId || !appSecret) {
+      return redirectWithError('Faltan Meta App ID o Meta App Secret en el servidor.');
+    }
+
+    // 1. Exchange authorization code for short-lived user access token
+    const tokenParams = new URLSearchParams({
+      client_id: appId,
+      redirect_uri: stateEntry.redirectUri,
+      client_secret: appSecret,
+      code: String(code),
+    });
+    const shortTokenRes = await fetch(`${GRAPH_BASE_URL}/oauth/access_token?${tokenParams}`);
+    const shortTokenData = await shortTokenRes.json();
+
+    if (!shortTokenRes.ok || !shortTokenData.access_token) {
+      return redirectWithError(
+        shortTokenData?.error?.message || 'No se pudo obtener el token de acceso de Facebook.'
+      );
+    }
+
+    // 2. Exchange for long-lived user access token
+    const longTokenParams = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: appId,
+      client_secret: appSecret,
+      fb_exchange_token: shortTokenData.access_token,
+    });
+    const longTokenRes = await fetch(`${GRAPH_BASE_URL}/oauth/access_token?${longTokenParams}`);
+    const longTokenData = await longTokenRes.json();
+    const userAccessToken = longTokenData?.access_token || shortTokenData.access_token;
+
+    // 3. Fetch Fanpages and their linked Instagram Business accounts
+    const accountsParams = new URLSearchParams({
+      fields: 'id,name,access_token,instagram_business_account{id,username}',
+      limit: '100',
+      access_token: userAccessToken,
+    });
+    const pagesRes = await fetch(`${GRAPH_BASE_URL}/me/accounts?${accountsParams}`);
+    const pagesData = await pagesRes.json();
+
+    if (!pagesRes.ok) {
+      return redirectWithError(
+        pagesData?.error?.message || 'No se pudieron obtener tus Fanpages de Facebook.'
+      );
+    }
+
+    const pages = (pagesData.data || []).map((page) => ({
+      pageId: page.id,
+      pageName: page.name || 'Facebook Page',
+      pageAccessToken: page.access_token || '',
+      instagramAccountId: page.instagram_business_account?.id || '',
+      instagramUsername: page.instagram_business_account?.username || '',
+    }));
+
+    if (pages.length === 0) {
+      return redirectWithError(
+        'No se encontraron Fanpages en tu cuenta. Asegúrate de marcar al menos una Página al iniciar sesión.'
+      );
+    }
+
+    // Prefer a page that already has an Instagram Business account linked
+    const selectedPage = pages.find((p) => p.instagramAccountId) || pages[0];
+
+    await BotConfig.findOneAndUpdate(
+      {},
+      {
+        $set: {
+          metaAvailablePages: pages,
+          metaPageId: selectedPage.pageId,
+          metaPageName: selectedPage.pageName,
+          metaPageAccessToken: selectedPage.pageAccessToken,
+          metaInstagramAccountId: selectedPage.instagramAccountId,
+          metaInstagramUsername: selectedPage.instagramUsername,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    if (selectedPage.pageAccessToken) {
+      await subscribePageBestEffort(selectedPage.pageId, selectedPage.pageAccessToken);
+    }
+
+    return res.redirect(`${frontendUrl}/settings?meta_connected=1&pages=${pages.length}`);
+  } catch (err) {
+    return redirectWithError(err.message || 'Error inesperado conectando con Meta.');
+  }
+});
+
+// ─── POST /meta/select-page ───────────────────────────────────────────────────
+router.post(
+  '/meta/select-page',
+  [body('pageId').isString().notEmpty()],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { pageId } = req.body;
+      const config = await BotConfig.getSingleton();
+
+      const chosen = (config.metaAvailablePages || []).find((p) => p.pageId === pageId);
+      if (!chosen) {
+        return res.status(404).json({
+          success: false,
+          error: 'No se encontró esa Fanpage. Vuelve a conectar con Facebook.',
+        });
+      }
+
+      await BotConfig.findOneAndUpdate(
+        {},
+        {
+          $set: {
+            metaPageId: chosen.pageId,
+            metaPageName: chosen.pageName,
+            metaPageAccessToken: chosen.pageAccessToken,
+            metaInstagramAccountId: chosen.instagramAccountId || '',
+            metaInstagramUsername: chosen.instagramUsername || '',
+          },
+        },
+        { new: true }
+      );
+
+      if (chosen.pageAccessToken) {
+        await subscribePageBestEffort(chosen.pageId, chosen.pageAccessToken);
+      }
+
+      res.json({
+        success: true,
+        message: `Fanpage "${chosen.pageName}" activada`,
+        data: {
+          pageId: chosen.pageId,
+          pageName: chosen.pageName,
+          instagramAccountId: chosen.instagramAccountId || null,
+          instagramUsername: chosen.instagramUsername || null,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── POST /meta/disconnect ────────────────────────────────────────────────────
+router.post('/meta/disconnect', async (_req, res, next) => {
+  try {
+    await BotConfig.findOneAndUpdate(
+      {},
+      {
+        $set: {
+          metaPageId: '',
+          metaPageName: '',
+          metaPageAccessToken: '',
+          metaInstagramAccountId: '',
+          metaInstagramUsername: '',
+          metaAvailablePages: [],
+        },
+      },
+      { upsert: true }
+    );
+
+    res.json({ success: true, message: 'Meta account disconnected' });
+  } catch (error) {
+    next(error);
+  }
+});
 
 export default router;

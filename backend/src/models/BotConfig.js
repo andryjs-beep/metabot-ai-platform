@@ -55,8 +55,27 @@ const botConfigSchema = new mongoose.Schema(
     // Meta credentials stored in DB (page access token, etc.)
     metaPageAccessToken: { type: String, default: '' },
     metaInstagramAccountId: { type: String, default: '' },
+    metaInstagramUsername: { type: String, default: '' },
+    metaPageId: { type: String, default: '' },
+    metaPageName: { type: String, default: '' },
     metaAppId: { type: String, default: '' },
+    metaAppSecret: { type: String, default: '' },
     metaVerifyToken: { type: String, default: '' },
+    metaAvailablePages: {
+      type: [
+        new mongoose.Schema(
+          {
+            pageId: { type: String, required: true },
+            pageName: { type: String, default: '' },
+            pageAccessToken: { type: String, default: '' },
+            instagramAccountId: { type: String, default: '' },
+            instagramUsername: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
