@@ -71,10 +71,10 @@ const sanitizePagesForClient = (pages = []) =>
     instagramUsername: p.instagramUsername || '',
   }));
 
-const subscribePageBestEffort = async (pageId, pageAccessToken) => {
+const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = '') => {
   try {
     const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -82,8 +82,28 @@ const subscribePageBestEffort = async (pageId, pageAccessToken) => {
         access_token: pageAccessToken,
       }),
     });
-  } catch {
-    // Best-effort only: webhooks may not be verified on Meta App yet
+    const data = await res.json();
+    console.log(`📡 [Meta Subscribe Page ${pageId}]`, res.ok ? data : data?.error?.message || res.status);
+  } catch (err) {
+    console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
+  }
+
+  if (igAccountId) {
+    try {
+      const igUrl = `${GRAPH_BASE_URL}/${igAccountId}/subscribed_apps`;
+      const igRes = await fetch(igUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscribed_fields: ['comments', 'messages'],
+          access_token: pageAccessToken,
+        }),
+      });
+      const igData = await igRes.json();
+      console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igRes.ok ? igData : igData?.error?.message || igRes.status);
+    } catch (err) {
+      console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
+    }
   }
 };
 
@@ -579,7 +599,11 @@ router.get('/meta/callback', async (req, res) => {
     );
 
     if (selectedPage.pageAccessToken) {
-      await subscribePageBestEffort(selectedPage.pageId, selectedPage.pageAccessToken);
+      await subscribePageBestEffort(
+        selectedPage.pageId,
+        selectedPage.pageAccessToken,
+        selectedPage.instagramAccountId
+      );
     }
 
     return res.redirect(`${frontendUrl}/settings?meta_connected=1&pages=${pages.length}`);
@@ -622,7 +646,11 @@ router.post(
       );
 
       if (chosen.pageAccessToken) {
-        await subscribePageBestEffort(chosen.pageId, chosen.pageAccessToken);
+        await subscribePageBestEffort(
+          chosen.pageId,
+          chosen.pageAccessToken,
+          chosen.instagramAccountId
+        );
       }
 
       res.json({
