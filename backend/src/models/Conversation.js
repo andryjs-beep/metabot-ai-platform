@@ -81,6 +81,18 @@ const conversationSchema = new mongoose.Schema(
       default: true,
     },
 
+    // Lightweight CRM stage & per-chat AI pause
+    crmStatus: {
+      type: String,
+      enum: ['new', 'interested', 'paid', 'closed'],
+      default: 'new',
+      index: true,
+    },
+    aiPaused: {
+      type: Boolean,
+      default: false,
+    },
+
     // Arbitrary extra data (e.g., postId that triggered the DM)
     metadata: {
       type: mongoose.Schema.Types.Mixed,

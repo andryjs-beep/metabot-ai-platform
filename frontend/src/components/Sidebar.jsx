@@ -11,6 +11,7 @@ import {
   Wifi,
   LogOut,
   X,
+  Shield,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 
@@ -83,6 +84,22 @@ export default function Sidebar({ dark, onToggleDark, mobileOpen = false, onClos
             <span>{label}</span>
           </NavLink>
         ))}
+        {user?.role === 'admin' && (
+          <NavLink
+            to="/admin"
+            onClick={() => onCloseMobile && onCloseMobile()}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-sm font-medium transition-all duration-150 ${
+                isActive
+                  ? 'bg-gradient-to-r from-purple-500/10 to-pink-500/10 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800'
+                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white'
+              }`
+            }
+          >
+            <Shield size={18} />
+            <span>Super Admin</span>
+          </NavLink>
+        )}
       </nav>
 
       {/* Platform Status */}

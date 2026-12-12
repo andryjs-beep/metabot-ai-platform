@@ -230,7 +230,7 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp,
     });
 
-    if (!config.autoReplyDMs) {
+    if (!config.autoReplyDMs || conversation.aiPaused) {
       await conversation.save();
       return;
     }

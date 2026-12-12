@@ -47,6 +47,7 @@ router.get('/conversations', async (req, res, next) => {
     const filter = { ownerId: req.user.id };
     if (req.query.platform) filter.platform = req.query.platform;
     if (req.query.isOpen !== undefined) filter.isOpen = req.query.isOpen === 'true';
+    if (req.query.crmStatus) filter.crmStatus = req.query.crmStatus;
 
     const [conversations, total] = await Promise.all([
       Conversation.find(filter, '-messages') // exclude full history for list view
@@ -196,6 +197,37 @@ router.post('/conversations/:id/catalog', async (req, res, next) => {
     next(error);
   }
 });
+
+// ─── PUT /conversations/:id/crm — Update CRM status & AI pause ────────────────
+router.put(
+  '/conversations/:id/crm',
+  [
+    body('crmStatus').optional().isIn(['new', 'interested', 'paid', 'closed']),
+    body('aiPaused').optional().isBoolean(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const updates = {};
+      if (req.body.crmStatus !== undefined) updates.crmStatus = req.body.crmStatus;
+      if (req.body.aiPaused !== undefined) updates.aiPaused = Boolean(req.body.aiPaused);
+
+      const conversation = await Conversation.findOneAndUpdate(
+        { _id: req.params.id, ownerId: req.user.id },
+        { $set: updates },
+        { new: true }
+      ).lean();
+
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
+
+      res.json({ success: true, data: conversation });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 // ─── DELETE /conversations/:id — Close/Delete ─────────────────────────────────
 router.delete('/conversations/:id', async (req, res, next) => {

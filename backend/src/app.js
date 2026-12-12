@@ -20,6 +20,7 @@ import messagesRoutes from './routes/messages.js';
 import catalogRoutes from './routes/catalog.js';
 import configRoutes from './routes/config.js';
 import automationsRoutes from './routes/automations.js';
+import adminRoutes from './routes/admin.js';
 import { requireAuth } from './middleware/requireAuth.js';
 
 const app = express();
@@ -140,6 +141,7 @@ app.use('/api/messages', requireAuth, messagesRoutes);
 app.use('/api/catalog', requireAuth, catalogRoutes);
 app.use('/api/config', requireAuth, configRoutes);
 app.use('/api/automations', requireAuth, automationsRoutes);
+app.use('/api/admin', requireAuth, adminRoutes);
 
 // ─── 404 Handler ──────────────────────────────────────────────────────────────
 app.use((_req, res) => {

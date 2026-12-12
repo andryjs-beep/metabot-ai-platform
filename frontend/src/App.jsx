@@ -6,6 +6,7 @@ import Comments from './pages/Comments.jsx'
 import Messages from './pages/Messages.jsx'
 import Catalog from './pages/Catalog.jsx'
 import Settings from './pages/Settings.jsx'
+import Admin from './pages/Admin.jsx'
 import AuthPage from './pages/AuthPage.jsx'
 import PrivacyPolicy from './pages/PrivacyPolicy.jsx'
 import DataDeletion from './pages/DataDeletion.jsx'
@@ -82,6 +83,7 @@ export default function App() {
           <Route path="/messages" element={<Messages />} />
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/admin" element={<Admin />} />
         </Routes>
         </main>
       </div>

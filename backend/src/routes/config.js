@@ -13,6 +13,7 @@ import BotConfig from '../models/BotConfig.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import Product from '../models/Product.js';
+import Automation from '../models/Automation.js';
 
 const router = Router();
 
@@ -85,6 +86,7 @@ router.get('/stats', async (req, res, next) => {
       repliesToday,
       pendingComments,
       openConversations,
+      automations,
     ] = await Promise.all([
       Message.countDocuments({ ownerId, type: 'comment' }),
       Conversation.countDocuments({ ownerId }),
@@ -96,7 +98,12 @@ router.get('/stats', async (req, res, next) => {
       }),
       Message.countDocuments({ ownerId, replyStatus: 'pending' }),
       Conversation.countDocuments({ ownerId, isOpen: true }),
+      Automation.find({ ownerId }).select('stats').lean(),
     ]);
+
+    const automationTriggers = automations.reduce((s, a) => s + (a.stats?.triggeredCount || 0), 0);
+    const automationDmsSent = automations.reduce((s, a) => s + (a.stats?.dmSentCount || 0), 0);
+    const buttonClicks = automations.reduce((s, a) => s + (a.stats?.buttonClickCount || 0), 0);
 
     res.json({
       success: true,
@@ -107,6 +114,11 @@ router.get('/stats', async (req, res, next) => {
         repliesToday,
         pendingComments,
         openConversations,
+        conversion: {
+          automationTriggers,
+          automationDmsSent,
+          buttonClicks,
+        },
         generatedAt: new Date().toISOString(),
       },
     });

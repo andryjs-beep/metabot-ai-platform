@@ -244,6 +244,44 @@ export default function Dashboard() {
 
         {/* Right column */}
         <div className="space-y-4">
+          {/* Conversion Funnel */}
+          <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-3">
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+              Embudo de conversión
+            </h3>
+            {[
+              {
+                label: 'Flujos disparados',
+                val: displayStats.conversion?.automationTriggers ?? 0,
+                cls: 'bg-purple-500',
+              },
+              {
+                label: 'DMs enviados',
+                val: displayStats.conversion?.automationDmsSent ?? 0,
+                cls: 'bg-blue-500',
+              },
+              {
+                label: 'Clics en catálogo',
+                val: displayStats.conversion?.buttonClicks ?? 0,
+                cls: 'bg-emerald-500',
+              },
+            ].map((row) => {
+              const max = Math.max(displayStats.conversion?.automationTriggers ?? 0, 1)
+              const pct = Math.min(100, Math.round((row.val / max) * 100))
+              return (
+                <div key={row.label} className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-600 dark:text-gray-400">{row.label}</span>
+                    <span className="font-semibold text-gray-900 dark:text-white">{row.val}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
+                    <div className={`h-full rounded-full ${row.cls}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
           {/* AI Model */}
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">AI Model</h2>
           <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm space-y-3">

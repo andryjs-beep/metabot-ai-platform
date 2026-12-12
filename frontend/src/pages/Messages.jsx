@@ -8,10 +8,41 @@ import {
   X,
   Loader2,
   MessageCircle,
+  PauseCircle,
+  PlayCircle,
+  Bell,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import PlatformBadge from '../components/PlatformBadge.jsx'
 import Modal from '../components/Modal.jsx'
+
+const CRM_STAGES = [
+  { id: 'new', label: 'Nuevo', cls: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' },
+  { id: 'interested', label: 'Interesado', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' },
+  { id: 'paid', label: 'Pagado', cls: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300' },
+  { id: 'closed', label: 'Cerrado', cls: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400' },
+]
+
+const playNotificationChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(660, ctx.currentTime)
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12)
+    gain.gain.setValueAtTime(0.08, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.25)
+  } catch {
+    // ignore autoplay restriction
+  }
+}
 
 const DEMO_CONVERSATIONS = [
   {
@@ -76,22 +107,44 @@ const DEMO_PRODUCTS = [
 ]
 
 export default function Messages() {
+  const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState('1')
   const [mobileShowChat, setMobileShowChat] = useState(false)
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
   const [dateFilter, setDateFilter] = useState('all')
+  const [crmFilter, setCrmFilter] = useState('all')
+  const [soundEnabled, setSoundEnabled] = useState(true)
   const [inputText, setInputText] = useState('')
   const [suggesting, setSuggesting] = useState(false)
   const [sending, setSending] = useState(false)
   const [showCatalog, setShowCatalog] = useState(false)
   const [localMessages, setLocalMessages] = useState({})
   const messagesEndRef = useRef(null)
+  const prevLatestActivityRef = useRef(null)
 
   const { data: conversations } = useQuery({
     queryKey: ['conversations'],
     queryFn: () => api.get('/messages/conversations').then((r) => r.data?.data ?? r.data),
     placeholderData: DEMO_CONVERSATIONS,
+    refetchInterval: 10_000,
+  })
+
+  useEffect(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) return
+    const latest = conversations[0]?.lastActivity
+    if (latest && prevLatestActivityRef.current && latest !== prevLatestActivityRef.current) {
+      if (soundEnabled) playNotificationChime()
+    }
+    if (latest) prevLatestActivityRef.current = latest
+  }, [conversations, soundEnabled])
+
+  const crmMutation = useMutation({
+    mutationFn: ({ id, updates }) => api.put(`/messages/conversations/${id}/crm`, updates),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      queryClient.invalidateQueries({ queryKey: ['conversation', activeId] })
+    },
   })
 
   const { data: catalogData } = useQuery({
@@ -105,6 +158,7 @@ export default function Messages() {
   const filtered = list.filter((c) => {
     const matchesSearch = (c.userName || 'Usuario').toLowerCase().includes(search.toLowerCase())
     const matchesPlatform = platformFilter === 'all' || c.platform === platformFilter
+    const matchesCrm = crmFilter === 'all' || (c.crmStatus || 'new') === crmFilter
     let matchesDate = true
     if (dateFilter !== 'all' && c.lastActivity) {
       const actDate = new Date(c.lastActivity)
@@ -117,7 +171,7 @@ export default function Messages() {
         matchesDate = now - actDate <= 30 * 24 * 60 * 60 * 1000
       }
     }
-    return matchesSearch && matchesPlatform && matchesDate
+    return matchesSearch && matchesPlatform && matchesCrm && matchesDate
   })
   const selected = list.find((c) => (c._id || c.id) === selectedId) || list[0]
   const activeId = selected?._id || selected?.id || selectedId
@@ -196,7 +250,21 @@ export default function Messages() {
         <div className="p-4 border-b border-gray-100 dark:border-gray-800 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">Messages</h2>
-            <span className="text-xs text-gray-400">{filtered.length} chats</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((s) => !s)}
+                title={soundEnabled ? 'Sonido activado' : 'Sonido silenciado'}
+                className={`p-1.5 rounded-lg text-xs transition-colors ${
+                  soundEnabled
+                    ? 'bg-purple-50 text-purple-600 dark:bg-purple-900/30 dark:text-purple-300'
+                    : 'bg-gray-100 text-gray-400 dark:bg-gray-800'
+                }`}
+              >
+                <Bell size={14} />
+              </button>
+              <span className="text-xs text-gray-400">{filtered.length} chats</span>
+            </div>
           </div>
           <div className="relative">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -240,6 +308,22 @@ export default function Messages() {
               <option value="30d">Últimos 30 días</option>
             </select>
           </div>
+          <div className="flex gap-1 overflow-x-auto pb-0.5">
+            {[{ id: 'all', label: 'Todos' }, ...CRM_STAGES].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setCrmFilter(st.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  crmFilter === st.id
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <ul className="flex-1 overflow-y-auto divide-y divide-gray-50 dark:divide-gray-800">
@@ -270,7 +354,19 @@ export default function Messages() {
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <PlatformBadge platform={conv.platform} size="xs" />
-                      <span className="text-xs text-gray-500 dark:text-gray-400 truncate">{conv.lastMessage || 'Conversación activa'}</span>
+                      {(() => {
+                        const st = CRM_STAGES.find((s) => s.id === (conv.crmStatus || 'new')) || CRM_STAGES[0]
+                        return (
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${st.cls}`}>
+                            {st.label}
+                          </span>
+                        )
+                      })()}
+                      {conv.aiPaused && (
+                        <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                          ⏸ IA
+                        </span>
+                      )}
                     </div>
                   </div>
                   {conv.unread > 0 && (
@@ -300,13 +396,54 @@ export default function Messages() {
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-white font-bold">
               {selected.userName[0]}
             </div>
-            <div>
-              <p className="font-semibold text-gray-900 dark:text-white">{selected.userName}</p>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-gray-900 dark:text-white truncate">{selected.userName}</p>
               <div className="flex items-center gap-2">
                 <PlatformBadge platform={selected.platform} />
                 <span className="text-xs text-green-500 font-medium">● Online</span>
               </div>
             </div>
+            {!['1', '2', '3', '4'].includes(activeId) && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <select
+                  value={activeConversation?.crmStatus || selected.crmStatus || 'new'}
+                  onChange={(e) =>
+                    crmMutation.mutate({ id: activeId, updates: { crmStatus: e.target.value } })
+                  }
+                  className="px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200"
+                >
+                  {CRM_STAGES.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    crmMutation.mutate({
+                      id: activeId,
+                      updates: { aiPaused: !(activeConversation?.aiPaused ?? selected.aiPaused) },
+                    })
+                  }
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                    activeConversation?.aiPaused ?? selected.aiPaused
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                      : 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+                  }`}
+                >
+                  {activeConversation?.aiPaused ?? selected.aiPaused ? (
+                    <>
+                      <PlayCircle size={14} /> IA Pausada
+                    </>
+                  ) : (
+                    <>
+                      <PauseCircle size={14} /> IA Activa
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Messages */}
