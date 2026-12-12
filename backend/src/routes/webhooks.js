@@ -66,6 +66,31 @@ const resolveTenantForEntry = async (_platform, entryId) => {
   return config;
 };
 
+// In-memory deduplication for webhook event IDs (prevents duplicate processing on Meta retries)
+const seenEventIds = new Map();
+const isDuplicateEvent = (id) => {
+  if (!id) return false;
+  const now = Date.now();
+  if (seenEventIds.size > 2000) {
+    for (const [k, ts] of seenEventIds.entries()) {
+      if (now - ts > 10 * 60 * 1000) seenEventIds.delete(k);
+    }
+  }
+  if (seenEventIds.has(id)) return true;
+  seenEventIds.set(id, now);
+  return false;
+};
+
+const isOwnAccount = (id, config, entryId) => {
+  if (!id) return false;
+  const s = String(id);
+  return (
+    s === String(entryId || '') ||
+    (config?.metaInstagramAccountId && s === String(config.metaInstagramAccountId)) ||
+    (config?.metaPageId && s === String(config.metaPageId))
+  );
+};
+
 /**
  * Route the webhook payload to the correct service handler.
  * @param {object} body - Parsed JSON body from Meta
@@ -88,9 +113,15 @@ const processWebhookEvent = async (body) => {
           // Instagram Comments & Messages delivered via "changes" array
           for (const change of entry.changes || []) {
             if (change.field === 'comments') {
+              const cid = change.value?.id;
+              if (isDuplicateEvent(`ig_c:${cid}`)) continue;
+              if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               await handleIncomingComment(change);
             } else if (change.field === 'messages' && change.value) {
               const msgEvent = change.value;
+              const mid = msgEvent.message?.mid;
+              if (mid && isDuplicateEvent(`ig_m:${mid}`)) continue;
+              if (isOwnAccount(msgEvent.sender?.id, config, entry.id)) continue;
               if (msgEvent.postback) {
                 await handlePostbackEvent(msgEvent, 'instagram');
               } else if (msgEvent.message && !msgEvent.message.is_echo) {
@@ -101,6 +132,9 @@ const processWebhookEvent = async (body) => {
 
           // Instagram DMs & Postback button clicks delivered via "messaging" array
           for (const messagingEvent of entry.messaging || []) {
+            const mid = messagingEvent.message?.mid;
+            if (mid && isDuplicateEvent(`ig_m:${mid}`)) continue;
+            if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'instagram');
             } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
@@ -124,12 +158,18 @@ const processWebhookEvent = async (body) => {
           // Facebook Comments
           for (const change of entry.changes || []) {
             if (change.field === 'feed' && change.value?.item === 'comment') {
+              const cid = change.value?.comment_id || change.value?.id;
+              if (isDuplicateEvent(`fb_c:${cid}`)) continue;
+              if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               await handleFBComment(change);
             }
           }
 
           // Facebook Messenger DMs & Postback button clicks
           for (const messagingEvent of entry.messaging || []) {
+            const mid = messagingEvent.message?.mid;
+            if (mid && isDuplicateEvent(`fb_m:${mid}`)) continue;
+            if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'facebook');
             } else if (messagingEvent.message && !messagingEvent.message.is_echo) {

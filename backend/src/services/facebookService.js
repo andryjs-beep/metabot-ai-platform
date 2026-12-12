@@ -72,6 +72,17 @@ export const handleIncomingComment = async (webhookData) => {
     const postId = value.post_id || null;
 
     if (!commentId) return;
+    // Ignore edits, deletions, or replies to comments (prevents bot reply loops)
+    if (value.verb && value.verb !== 'add') return;
+    if (value.parent_id && value.parent_id !== postId) return;
+
+    const config = await BotConfig.getSingleton();
+    if (
+      userId === config.metaPageId ||
+      userId === config.metaInstagramAccountId
+    ) {
+      return;
+    }
 
     const ownerId = getTenantOwnerId();
     // Upsert to avoid duplicates
@@ -124,7 +135,6 @@ export const handleIncomingComment = async (webhookData) => {
       return;
     }
 
-    const config = await BotConfig.getSingleton();
     if (!config.autoReplyComments) return;
 
     const { reply } = await generateAIResponse(text, []);
@@ -162,6 +172,15 @@ export const handleIncomingDM = async (webhookData) => {
 
     if (!senderId) return;
 
+    const config = await BotConfig.getSingleton();
+    // Don't reply to our own outgoing messages (prevents infinite echo loops)
+    if (
+      senderId === config.metaPageId ||
+      senderId === config.metaInstagramAccountId
+    ) {
+      return;
+    }
+
     // Fetch user profile (best-effort)
     const userInfo = await getUserInfo(senderId, 'facebook');
     const userName = userInfo?.name || 'Facebook User';
@@ -191,8 +210,6 @@ export const handleIncomingDM = async (webhookData) => {
       mediaUrl,
       timestamp,
     });
-
-    const config = await BotConfig.getSingleton();
 
     if (!config.autoReplyDMs) {
       await conversation.save();

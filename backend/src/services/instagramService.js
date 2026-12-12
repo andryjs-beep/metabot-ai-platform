@@ -77,6 +77,17 @@ export const handleIncomingComment = async (webhookData) => {
     const postId = value.media?.id || null;
 
     if (!commentId) return;
+    // Ignore replies to existing comments (e.g. our own bot replies)
+    if (value.parent_id) return;
+
+    const config = await BotConfig.getSingleton();
+    if (
+      userId === config.metaInstagramAccountId ||
+      userId === config.metaPageId ||
+      userId === process.env.META_INSTAGRAM_ACCOUNT_ID
+    ) {
+      return;
+    }
 
     const ownerId = getTenantOwnerId();
     // Persist the comment (upsert by ownerId + messageId to avoid duplicates)
@@ -130,8 +141,6 @@ export const handleIncomingComment = async (webhookData) => {
       return;
     }
 
-    const config = await BotConfig.getSingleton();
-
     if (!config.autoReplyComments) return;
 
     // Generate AI reply
@@ -174,8 +183,15 @@ export const handleIncomingDM = async (webhookData) => {
 
     if (!senderId) return;
 
-    // Don't reply to our own outgoing messages
-    if (senderId === process.env.META_INSTAGRAM_ACCOUNT_ID) return;
+    const config = await BotConfig.getSingleton();
+    // Don't reply to our own outgoing messages (prevents infinite echo loops)
+    if (
+      senderId === config.metaInstagramAccountId ||
+      senderId === config.metaPageId ||
+      senderId === process.env.META_INSTAGRAM_ACCOUNT_ID
+    ) {
+      return;
+    }
 
     // Try to fetch user info (non-critical)
     const userInfo = await getUserInfo(senderId, 'instagram');
@@ -206,8 +222,6 @@ export const handleIncomingDM = async (webhookData) => {
       mediaUrl,
       timestamp,
     });
-
-    const config = await BotConfig.getSingleton();
 
     if (!config.autoReplyDMs) {
       await conversation.save();
