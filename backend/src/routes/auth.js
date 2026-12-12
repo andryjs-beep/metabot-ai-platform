@@ -430,7 +430,7 @@ router.get('/meta/callback', async (req, res) => {
 
     let rawPages = pagesData.data || [];
 
-    // Fallback: retry /me/accounts without instagram_business_account in case IG fields blocked the query
+    // Fallback 1: retry /me/accounts without instagram_business_account in case IG fields blocked the query
     if (rawPages.length === 0) {
       const basicParams = new URLSearchParams({
         fields: 'id,name,access_token',
@@ -441,6 +441,46 @@ router.get('/meta/callback', async (req, res) => {
       const basicData = await basicRes.json();
       if (basicRes.ok && Array.isArray(basicData.data)) {
         rawPages = basicData.data;
+      }
+    }
+
+    // Fallback 2: extract authorized page IDs from /debug_token granular_scopes (handles Business Portfolio / NPE pages)
+    let debugDiagnostic = '';
+    if (rawPages.length === 0) {
+      try {
+        const appToken = `${appId}|${appSecret}`;
+        const debugUrl = `${GRAPH_BASE_URL}/debug_token?input_token=${encodeURIComponent(
+          userAccessToken
+        )}&access_token=${encodeURIComponent(appToken)}`;
+        const debugRes = await fetch(debugUrl);
+        const debugData = await debugRes.json();
+        const granular = debugData?.data?.granular_scopes || [];
+        const pageIds = [
+          ...new Set(
+            granular
+              .filter((g) => g.scope?.startsWith('pages_') && Array.isArray(g.target_ids))
+              .flatMap((g) => g.target_ids)
+          ),
+        ];
+
+        if (pageIds.length > 0) {
+          for (const pid of pageIds) {
+            const pUrl = `${GRAPH_BASE_URL}/${pid}?fields=id,name,access_token,instagram_business_account{id,username}&access_token=${encodeURIComponent(
+              userAccessToken
+            )}`;
+            const pRes = await fetch(pUrl);
+            const pData = await pRes.json();
+            if (pRes.ok && pData?.id) {
+              rawPages.push(pData);
+            } else if (pData?.error?.message) {
+              debugDiagnostic += ` [Page ${pid}: ${pData.error.message}]`;
+            }
+          }
+        } else {
+          debugDiagnostic = ' [Sin target_ids en granular_scopes]';
+        }
+      } catch (dbgErr) {
+        debugDiagnostic = ` [debug_token: ${dbgErr.message}]`;
       }
     }
 
@@ -467,9 +507,9 @@ router.get('/meta/callback', async (req, res) => {
           .map((p) => p.permission);
         permSummary = ` (Permisos otorgados: ${granted.join(', ') || 'ninguno'}${
           declined.length ? ` | Denegados: ${declined.join(', ')}` : ''
-        })`;
+        }${debugDiagnostic})`;
       } catch {
-        // ignore diagnostic error
+        permSummary = debugDiagnostic;
       }
       return redirectWithError(
         `No se encontraron Fanpages en tu cuenta. Asegúrate de marcar al menos una Página al iniciar sesión.${permSummary}`
