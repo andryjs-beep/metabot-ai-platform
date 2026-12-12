@@ -208,9 +208,9 @@ export default function Automations() {
   }
 
   return (
-    <div className="flex flex-col lg:flex-row h-full overflow-y-auto lg:overflow-hidden">
-      {/* Left Panel: Posts Selector */}
-      <div className="w-full lg:w-80 xl:w-96 flex-shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col max-h-80 lg:max-h-none">
+    <div className="flex flex-col lg:flex-row h-full min-h-0 overflow-y-auto lg:overflow-hidden">
+      {/* Left Panel: Posts Selector (compact width for more editor space) */}
+      <div className="w-full lg:w-64 xl:w-72 flex-shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-col max-h-72 lg:max-h-none min-h-0">
         <div className="p-4 border-b border-gray-100 dark:border-gray-800 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -318,7 +318,7 @@ export default function Automations() {
       </div>
 
       {/* Right Panel: ManyChat Flow Builder */}
-      <div className="flex-1 min-w-0 lg:overflow-y-auto bg-gray-50 dark:bg-gray-950 p-4 sm:p-6 lg:p-8">
+      <div className="flex-1 min-w-0 min-h-0 lg:overflow-y-auto bg-gray-50 dark:bg-gray-950 p-4 sm:p-5 lg:p-6">
         {selectedPost ? (
           <div className="max-w-6xl mx-auto space-y-6">
             {/* Header */}
