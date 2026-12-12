@@ -43,7 +43,8 @@ const hasCatalogIntent = (text) => {
  * @returns {Promise<string>}
  */
 const buildCatalogText = async () => {
-  const products = await Product.find({ isActive: true }).lean();
+  const ownerId = getTenantOwnerId();
+  const products = await Product.find({ ...(ownerId && { ownerId }), isActive: true }).lean();
   if (!products.length) return 'No tenemos productos disponibles en este momento.';
 
   const lines = products.map((p, i) => {

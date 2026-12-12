@@ -48,13 +48,14 @@ router.post('/', (req, res) => {
   setImmediate(() => processWebhookEvent(body));
 });
 
-const resolveTenantForEntry = async (platform, entryId) => {
-  const query =
-    platform === 'instagram'
-      ? { metaInstagramAccountId: String(entryId) }
-      : { metaPageId: String(entryId) };
+const resolveTenantForEntry = async (_platform, entryId) => {
+  const idStr = entryId ? String(entryId) : '';
+  let config = idStr
+    ? await BotConfig.findOne({
+        $or: [{ metaInstagramAccountId: idStr }, { metaPageId: idStr }],
+      })
+    : null;
 
-  let config = entryId ? await BotConfig.findOne(query) : null;
   if (!config) {
     // Fallback only if a single tenant exists (legacy single-tenant setup)
     const count = await BotConfig.countDocuments();
@@ -72,6 +73,7 @@ const resolveTenantForEntry = async (platform, entryId) => {
 const processWebhookEvent = async (body) => {
   try {
     if (!body || !body.object) return;
+    console.log(`📩 Webhook received: object=${body.object}, entries=${body.entry?.length || 0}`);
 
     // ── Instagram ────────────────────────────────────────────────────────────
     if (body.object === 'instagram') {
@@ -83,14 +85,21 @@ const processWebhookEvent = async (body) => {
         }
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
-          // Instagram Comments (via "changes" array)
+          // Instagram Comments & Messages delivered via "changes" array
           for (const change of entry.changes || []) {
             if (change.field === 'comments') {
               await handleIncomingComment(change);
+            } else if (change.field === 'messages' && change.value) {
+              const msgEvent = change.value;
+              if (msgEvent.postback) {
+                await handlePostbackEvent(msgEvent, 'instagram');
+              } else if (msgEvent.message && !msgEvent.message.is_echo) {
+                await handleIncomingDM(msgEvent);
+              }
             }
           }
 
-          // Instagram DMs & Postback button clicks (via "messaging" array)
+          // Instagram DMs & Postback button clicks delivered via "messaging" array
           for (const messagingEvent of entry.messaging || []) {
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'instagram');
