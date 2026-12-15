@@ -37,6 +37,10 @@ export const generateAIResponse = async (
     systemPrompt += `\nInformación del negocio: ${config.businessInfo}`;
   }
 
+  if (Number(config.exchangeRateBs) > 0) {
+    systemPrompt += `\n\nTasa del día: 1 USD = ${config.exchangeRateBs} Bs. Los precios están en dólares ($), pero si el cliente pregunta el precio en bolívares o desea pagar en Bs., multiplica el precio en dólares por ${config.exchangeRateBs} e indícale el monto exacto en Bs. (también aceptamos pagos en dólares).`;
+  }
+
   if (config.language) {
     systemPrompt += `\n\nResponde siempre en el idioma: ${config.language}.`;
   }

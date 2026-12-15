@@ -173,6 +173,7 @@ router.put(
     body('language').optional().isString().isLength({ min: 2, max: 10 }),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
+    body('exchangeRateBs').optional().isFloat({ min: 0 }),
     body('remarketingEnabled').optional().isBoolean(),
     body('remarketingDelayHours').optional().isFloat({ min: 0.5, max: 23 }),
     body('remarketingMessage').optional().isString(),
@@ -183,7 +184,7 @@ router.put(
       const allowedFields = [
         'systemPrompt', 'aiModel', 'geminiModel', 'openaiModel',
         'autoReplyComments', 'autoReplyDMs', 'language', 'businessName', 'businessInfo',
-        'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
+        'exchangeRateBs', 'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
       ];
 
       const updates = {};

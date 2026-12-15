@@ -29,6 +29,7 @@ const DEMO_CONFIG = {
   language: 'es',
   businessName: 'Mi Tienda Online',
   businessInfo: 'Tienda de ropa y calzado. Envíos a todo el país. Medios de pago: efectivo, tarjeta, transferencia.',
+  exchangeRateBs: 0,
   autoReplyComments: true,
   autoReplyDMs: false,
   remarketingEnabled: false,
@@ -151,6 +152,7 @@ export default function Settings() {
         language: data.language,
         businessName: data.businessName,
         businessInfo: data.businessInfo,
+        exchangeRateBs: Number(data.exchangeRateBs) || 0,
       })
 
       const metaUpdates = {}
@@ -515,6 +517,20 @@ export default function Settings() {
               rows={3}
               placeholder="Tienda de ropa. Envíos a todo el país. Horario: Lun-Vie 9-18hs."
               className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white resize-none focus:outline-none focus:ring-2 focus:ring-purple-500"
+            />
+          </Field>
+          <Field
+            label="Tasa del Día (Bs. por 1 USD)"
+            hint="Si colocas un valor mayor a 0, la IA calculará y cotizará automáticamente en Bolívares (Bs.) cuando el cliente lo solicite."
+          >
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.exchangeRateBs ?? 0}
+              onChange={(e) => set('exchangeRateBs', parseFloat(e.target.value) || 0)}
+              placeholder="Ej: 52.50"
+              className="w-full sm:w-64 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
             />
           </Field>
         </div>

@@ -78,6 +78,13 @@ const botConfigSchema = new mongoose.Schema(
       default: '',
     },
 
+    // Daily exchange rate (Bs. per 1 USD) for Venezuela
+    exchangeRateBs: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
     // Remarketing within Meta's 24-hour messaging window
     remarketingEnabled: {
       type: Boolean,
