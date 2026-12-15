@@ -77,12 +77,12 @@ router.get('/', async (req, res, next) => {
 router.get('/ads', async (req, res) => {
   try {
     const config = await BotConfig.getSingleton();
-    const token = config?.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN;
+    const token = config?.metaUserAccessToken || process.env.META_USER_ACCESS_TOKEN;
 
     if (!token) {
       return res.status(400).json({
         success: false,
-        error: 'No hay token de Meta conectado. Conecta tu cuenta en Settings primero.',
+        error: 'Reconecta tu cuenta de Meta en Settings una vez para guardar el token de usuario con permiso ads_read.',
       });
     }
 

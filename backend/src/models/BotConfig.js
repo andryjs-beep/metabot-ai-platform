@@ -129,6 +129,7 @@ const botConfigSchema = new mongoose.Schema(
     },
 
     // Meta credentials stored in DB (page access token, etc.)
+    metaUserAccessToken: { type: String, default: '' },
     metaPageAccessToken: { type: String, default: '' },
     metaInstagramAccountId: { type: String, default: '' },
     metaInstagramUsername: { type: String, default: '' },

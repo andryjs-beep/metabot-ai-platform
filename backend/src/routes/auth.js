@@ -590,6 +590,7 @@ router.get('/meta/callback', async (req, res) => {
           metaAvailablePages: pages,
           metaPageId: selectedPage.pageId,
           metaPageName: selectedPage.pageName,
+          metaUserAccessToken: userAccessToken,
           metaPageAccessToken: selectedPage.pageAccessToken,
           metaInstagramAccountId: selectedPage.instagramAccountId,
           metaInstagramUsername: selectedPage.instagramUsername,
