@@ -795,9 +795,9 @@ export default function Automations() {
                         }
                         className="h-4 w-4 accent-purple-600 rounded"
                       />
-                      {p.imageUrl ? (
+                      {p.thumbnail || p.imageUrl ? (
                         <img
-                          src={p.imageUrl}
+                          src={p.thumbnail || p.imageUrl}
                           alt=""
                           className="w-10 h-10 rounded-lg object-cover shrink-0"
                         />
@@ -849,7 +849,7 @@ export default function Automations() {
                           postId: found.id,
                           platform: found.platform,
                           postTitle: found.title || found.caption || `Post ${found.id}`,
-                          postImageUrl: found.imageUrl || null,
+                          postImageUrl: found.thumbnail || found.imageUrl || null,
                         }
                       })
                       .filter(Boolean)
