@@ -371,7 +371,7 @@ export default function Automations() {
               <button
                 type="button"
                 onClick={() => {
-                  const currentKey = `${selectedPost.platform}:${selectedPost.id}`
+                  const currentKey = `${selectedPost.platform}:${selectedPost.postId}`
                   setBulkSelectedKeys([currentKey])
                   setBulkModalOpen(true)
                 }}
@@ -721,14 +721,14 @@ export default function Automations() {
                       const cleanId = customAdId.trim()
                       if (!cleanId) return
                       const key = `${customAdPlatform}:${cleanId}`
-                      if (!extraAdPosts.some((p) => `${p.platform}:${p.id}` === key)) {
+                      if (!extraAdPosts.some((p) => `${p.platform}:${p.postId || p.id}` === key)) {
                         setExtraAdPosts((prev) => [
                           ...prev,
                           {
-                            id: cleanId,
+                            postId: cleanId,
                             platform: customAdPlatform,
                             title: `Anuncio / Post ID: ${cleanId}`,
-                            imageUrl: null,
+                            thumbnail: null,
                           },
                         ])
                       }
@@ -754,7 +754,7 @@ export default function Automations() {
                     type="button"
                     onClick={() =>
                       setBulkSelectedKeys(
-                        [...livePosts, ...extraAdPosts].map((p) => `${p.platform}:${p.id}`)
+                        [...livePosts, ...extraAdPosts].map((p) => `${p.platform}:${p.postId || p.id}`)
                       )
                     }
                     className="text-purple-600 dark:text-purple-400 hover:underline font-medium"
@@ -774,7 +774,8 @@ export default function Automations() {
               {/* Lista de publicaciones */}
               <div className="space-y-2">
                 {[...extraAdPosts, ...livePosts].map((p) => {
-                  const key = `${p.platform}:${p.id}`
+                  const pid = p.postId || p.id
+                  const key = `${p.platform}:${pid}`
                   const checked = bulkSelectedKeys.includes(key)
                   return (
                     <label
@@ -817,7 +818,7 @@ export default function Automations() {
                           {p.platform}
                         </span>
                         <p className="text-xs text-gray-800 dark:text-gray-200 truncate mt-0.5">
-                          {p.title || p.caption || `(Publicación ${p.id})`}
+                          {p.title || p.caption || `(Publicación ${pid})`}
                         </p>
                       </div>
                     </label>
@@ -843,12 +844,13 @@ export default function Automations() {
                     const allCandidates = [...extraAdPosts, ...livePosts]
                     const targetPosts = bulkSelectedKeys
                       .map((key) => {
-                        const found = allCandidates.find((p) => `${p.platform}:${p.id}` === key)
+                        const found = allCandidates.find((p) => `${p.platform}:${p.postId || p.id}` === key)
                         if (!found) return null
+                        const pid = found.postId || found.id
                         return {
-                          postId: found.id,
+                          postId: pid,
                           platform: found.platform,
-                          postTitle: found.title || found.caption || `Post ${found.id}`,
+                          postTitle: found.title || found.caption || `Post ${pid}`,
                           postImageUrl: found.thumbnail || found.imageUrl || null,
                         }
                       })
