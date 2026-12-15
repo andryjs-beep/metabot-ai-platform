@@ -22,6 +22,10 @@
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-gray-900;
   }
 
+  textarea {
+    resize: vertical !important;
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
