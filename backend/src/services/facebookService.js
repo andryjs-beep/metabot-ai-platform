@@ -245,6 +245,13 @@ export const handleIncomingDM = async (webhookData) => {
     const { reply } = await generateAIResponse(msgText, historyForAI);
     const replyText = reply;
 
+    // Optional configurable delay before sending reply
+    if (Number(config?.replyDelayValue) > 0) {
+      const unitMs = config.replyDelayUnit === 'minutes' ? 60_000 : 1_000;
+      const delayMs = Math.min(Number(config.replyDelayValue) * unitMs, 5 * 60_000);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
     await sendFacebookDM(senderId, replyText);
 
     conversation.messages.push({

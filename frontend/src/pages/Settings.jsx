@@ -32,6 +32,8 @@ const DEMO_CONFIG = {
   exchangeRateBs: 0,
   autoReplyComments: true,
   autoReplyDMs: false,
+  replyDelayValue: 0,
+  replyDelayUnit: 'seconds',
   remarketingEnabled: false,
   remarketingDelayHours: 2,
   remarketingMessage:
@@ -146,6 +148,8 @@ export default function Settings() {
         ...(data.openaiApiKey?.trim() ? { openaiApiKey: data.openaiApiKey.trim() } : {}),
         autoReplyComments: Boolean(data.autoReplyComments),
         autoReplyDMs: Boolean(data.autoReplyDMs),
+        replyDelayValue: Number(data.replyDelayValue) || 0,
+        replyDelayUnit: data.replyDelayUnit || 'seconds',
         remarketingEnabled: Boolean(data.remarketingEnabled),
         remarketingDelayHours: Number(data.remarketingDelayHours) || 2,
         remarketingMessage: data.remarketingMessage ?? '',
@@ -563,6 +567,36 @@ export default function Settings() {
               checked={form.autoReplyDMs ?? false}
               onChange={(v) => set('autoReplyDMs', v)}
             />
+          </div>
+
+          <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-100 dark:border-gray-700 space-y-2">
+            <div>
+              <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                Tiempo de espera antes de responder (Delay)
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                Simula un tiempo de respuesta humano antes de enviar el DM (0 = inmediato, máx. 5 minutos).
+              </p>
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <input
+                type="number"
+                min="0"
+                max="300"
+                step="1"
+                value={form.replyDelayValue ?? 0}
+                onChange={(e) => set('replyDelayValue', Math.max(0, parseFloat(e.target.value) || 0))}
+                className="w-28 px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <select
+                value={form.replyDelayUnit ?? 'seconds'}
+                onChange={(e) => set('replyDelayUnit', e.target.value)}
+                className="px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="seconds">Segundos</option>
+                <option value="minutes">Minutos</option>
+              </select>
+            </div>
           </div>
         </div>
       </Section>

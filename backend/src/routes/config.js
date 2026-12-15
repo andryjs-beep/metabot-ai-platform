@@ -170,6 +170,8 @@ router.put(
     body('openaiApiKey').optional().isString(),
     body('autoReplyComments').optional().isBoolean(),
     body('autoReplyDMs').optional().isBoolean(),
+    body('replyDelayValue').optional().isFloat({ min: 0, max: 600 }),
+    body('replyDelayUnit').optional().isIn(['seconds', 'minutes']),
     body('language').optional().isString().isLength({ min: 2, max: 10 }),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
@@ -183,7 +185,8 @@ router.put(
     try {
       const allowedFields = [
         'systemPrompt', 'aiModel', 'geminiModel', 'openaiModel',
-        'autoReplyComments', 'autoReplyDMs', 'language', 'businessName', 'businessInfo',
+        'autoReplyComments', 'autoReplyDMs', 'replyDelayValue', 'replyDelayUnit',
+        'language', 'businessName', 'businessInfo',
         'exchangeRateBs', 'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
       ];
 

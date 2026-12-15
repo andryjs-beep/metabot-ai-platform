@@ -60,6 +60,18 @@ const botConfigSchema = new mongoose.Schema(
       default: true,
     },
 
+    // Configurable delay before sending DM replies
+    replyDelayValue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    replyDelayUnit: {
+      type: String,
+      enum: ['seconds', 'minutes'],
+      default: 'seconds',
+    },
+
     // Response language hint for the AI
     language: {
       type: String,
