@@ -22,6 +22,7 @@ import configRoutes from './routes/config.js';
 import automationsRoutes from './routes/automations.js';
 import adminRoutes from './routes/admin.js';
 import { requireAuth } from './middleware/requireAuth.js';
+import { startRemarketingScheduler } from './services/remarketingService.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -169,6 +170,7 @@ app.use((err, _req, res, _next) => {
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 const start = async () => {
   await connectDB();
+  startRemarketingScheduler();
   app.listen(PORT, () => {
     console.log(`🚀 MetaBot server running on http://localhost:${PORT}`);
     console.log(`📡 Webhook endpoint: http://localhost:${PORT}/api/webhook`);

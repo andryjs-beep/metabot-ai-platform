@@ -78,6 +78,23 @@ const botConfigSchema = new mongoose.Schema(
       default: '',
     },
 
+    // Remarketing within Meta's 24-hour messaging window
+    remarketingEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    remarketingDelayHours: {
+      type: Number,
+      default: 2,
+      min: 0.5,
+      max: 23,
+    },
+    remarketingMessage: {
+      type: String,
+      default:
+        '¡Hola! 👋 ¿Pudiste ver nuestro catálogo? Si tienes alguna duda con tallas, precios o envíos, escríbenos por aquí y con gusto te ayudamos.',
+    },
+
     // Meta credentials stored in DB (page access token, etc.)
     metaPageAccessToken: { type: String, default: '' },
     metaInstagramAccountId: { type: String, default: '' },

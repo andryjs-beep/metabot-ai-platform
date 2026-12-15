@@ -31,6 +31,10 @@ const DEMO_CONFIG = {
   businessInfo: 'Tienda de ropa y calzado. Envíos a todo el país. Medios de pago: efectivo, tarjeta, transferencia.',
   autoReplyComments: true,
   autoReplyDMs: false,
+  remarketingEnabled: false,
+  remarketingDelayHours: 2,
+  remarketingMessage:
+    '¡Hola! 👋 ¿Pudiste ver nuestro catálogo? Si tienes alguna duda con tallas, precios o envíos, escríbenos por aquí y con gusto te ayudamos.',
   metaAppId: '',
   metaAppSecret: '',
   verifyToken: 'mbtoken_' + Math.random().toString(36).substring(2, 10),
@@ -141,6 +145,9 @@ export default function Settings() {
         ...(data.openaiApiKey?.trim() ? { openaiApiKey: data.openaiApiKey.trim() } : {}),
         autoReplyComments: Boolean(data.autoReplyComments),
         autoReplyDMs: Boolean(data.autoReplyDMs),
+        remarketingEnabled: Boolean(data.remarketingEnabled),
+        remarketingDelayHours: Number(data.remarketingDelayHours) || 2,
+        remarketingMessage: data.remarketingMessage ?? '',
         language: data.language,
         businessName: data.businessName,
         businessInfo: data.businessInfo,
@@ -540,6 +547,59 @@ export default function Settings() {
               checked={form.autoReplyDMs ?? false}
               onChange={(v) => set('autoReplyDMs', v)}
             />
+          </div>
+        </div>
+      </Section>
+
+      {/* Remarketing & 24h Window */}
+      <Section icon="⏱️" title="Remarketing y Ventana de 24 horas">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between py-2">
+            <div>
+              <p className="text-sm font-medium text-gray-800 dark:text-gray-200">
+                Activar Remarketing Automático
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                Envía un mensaje de seguimiento si el cliente no responde, siempre antes de que cierre la ventana de 24h de Meta.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={form.remarketingEnabled ?? false}
+              onChange={(v) => set('remarketingEnabled', v)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-gray-100 dark:border-gray-800">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                Esperar (horas) antes de enviar
+              </label>
+              <input
+                type="number"
+                min="0.5"
+                max="23"
+                step="0.5"
+                value={form.remarketingDelayHours ?? 2}
+                onChange={(e) => set('remarketingDelayHours', parseFloat(e.target.value) || 2)}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <p className="text-[11px] text-gray-400 mt-1">
+                Mín. 0.5h — Máx. 23h (para respetar el límite de 24h).
+              </p>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                Mensaje de Remarketing
+              </label>
+              <textarea
+                rows={3}
+                value={form.remarketingMessage ?? ''}
+                onChange={(e) => set('remarketingMessage', e.target.value)}
+                placeholder="Ej: ¡Hola! 👋 ¿Pudiste ver nuestro catálogo?..."
+                className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
           </div>
         </div>
       </Section>

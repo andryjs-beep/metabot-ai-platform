@@ -16,6 +16,7 @@ import Conversation from '../models/Conversation.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from '../services/aiService.js';
 import { sendInstagramDM, sendFacebookDM } from '../services/metaApi.js';
+import { isWithin24hWindow } from '../services/remarketingService.js';
 
 const router = Router();
 
@@ -31,6 +32,15 @@ const validate = (req, res, next) => {
  * Send a text reply to a user based on the conversation's platform.
  */
 const sendReply = async (conversation, text) => {
+  if (!isWithin24hWindow(conversation)) {
+    if (conversation.isOpen) {
+      conversation.isOpen = false;
+      await conversation.save();
+    }
+    const err = new Error('La ventana de 24 horas de Meta ha expirado. No se puede enviar el mensaje hasta que el usuario vuelva a interactuar.');
+    err.status = 400;
+    throw err;
+  }
   if (conversation.platform === 'instagram') {
     return sendInstagramDM(conversation.userId, text);
   }

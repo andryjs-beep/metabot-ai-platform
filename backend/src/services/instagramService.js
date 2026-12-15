@@ -230,6 +230,9 @@ export const handleIncomingDM = async (webhookData) => {
         },
         $set: {
           lastActivity: new Date(),
+          lastUserInteractionAt: new Date(),
+          isOpen: true,
+          remarketingSent: false,
           isOpen: true,
           ...(userName !== 'Instagram User' && { userName }),
           ...(userProfilePic && { userProfilePic }),
@@ -276,6 +279,9 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp: new Date(),
     });
     conversation.lastActivity = new Date();
+    conversation.lastUserInteractionAt = new Date();
+    conversation.isOpen = true;
+    conversation.remarketingSent = false;
     await conversation.save();
 
     console.log(`✅ [IG DM] Replied to user ${senderId}`);

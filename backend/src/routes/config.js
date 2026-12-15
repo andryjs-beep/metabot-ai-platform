@@ -173,6 +173,9 @@ router.put(
     body('language').optional().isString().isLength({ min: 2, max: 10 }),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
+    body('remarketingEnabled').optional().isBoolean(),
+    body('remarketingDelayHours').optional().isFloat({ min: 0.5, max: 23 }),
+    body('remarketingMessage').optional().isString(),
   ],
   validate,
   async (req, res, next) => {
@@ -180,6 +183,7 @@ router.put(
       const allowedFields = [
         'systemPrompt', 'aiModel', 'geminiModel', 'openaiModel',
         'autoReplyComments', 'autoReplyDMs', 'language', 'businessName', 'businessInfo',
+        'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
       ];
 
       const updates = {};

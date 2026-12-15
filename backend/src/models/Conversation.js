@@ -93,6 +93,21 @@ const conversationSchema = new mongoose.Schema(
       default: false,
     },
 
+    // Meta 24-hour messaging window tracking (updated ONLY on incoming user interaction)
+    lastUserInteractionAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    remarketingSent: {
+      type: Boolean,
+      default: false,
+    },
+    remarketingSentAt: {
+      type: Date,
+      default: null,
+    },
+
     // Arbitrary extra data (e.g., postId that triggered the DM)
     metadata: {
       type: mongoose.Schema.Types.Mixed,

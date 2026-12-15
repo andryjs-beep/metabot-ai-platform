@@ -117,7 +117,7 @@ export const executeCommentAutomation = async ({
         { ownerId, platform, userId },
         {
           $setOnInsert: { ownerId, platform, userId, userName: userName || 'Usuario' },
-          $set: { lastActivity: new Date(), isOpen: true },
+          $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
           $push: {
             messages: {
               role: 'assistant',
@@ -159,7 +159,7 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
     { ownerId, platform, userId: senderId },
     {
       $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
-      $set: { lastActivity: new Date(), isOpen: true },
+      $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
       $push: {
         messages: {
           $each: [

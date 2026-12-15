@@ -214,6 +214,9 @@ export const handleIncomingDM = async (webhookData) => {
         },
         $set: {
           lastActivity: new Date(),
+          lastUserInteractionAt: new Date(),
+          isOpen: true,
+          remarketingSent: false,
           isOpen: true,
           ...(userName !== 'Facebook User' && { userName }),
           ...(userProfilePic && { userProfilePic }),
@@ -256,6 +259,9 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp: new Date(),
     });
     conversation.lastActivity = new Date();
+    conversation.lastUserInteractionAt = new Date();
+    conversation.isOpen = true;
+    conversation.remarketingSent = false;
     await conversation.save();
 
     console.log(`✅ [FB DM] Replied to user ${senderId}`);
