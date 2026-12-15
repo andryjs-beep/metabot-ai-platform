@@ -210,4 +210,30 @@ router.put(
   }
 );
 
+router.post('/reset-usage', async (req, res, next) => {
+  try {
+    const config = await BotConfig.findOneAndUpdate(
+      { ownerId: req.user.id },
+      {
+        $set: {
+          'aiUsage.geminiInputTokens': 0,
+          'aiUsage.geminiOutputTokens': 0,
+          'aiUsage.geminiEstimatedCostUsd': 0,
+          'aiUsage.openaiInputTokens': 0,
+          'aiUsage.openaiOutputTokens': 0,
+          'aiUsage.openaiEstimatedCostUsd': 0,
+          'aiUsage.aiQuotaExhausted': false,
+          'aiUsage.aiLastErrorProvider': '',
+          'aiUsage.aiLastErrorMessage': '',
+          'aiUsage.aiQuotaExhaustedAt': null,
+        },
+      },
+      { new: true }
+    );
+    res.json({ success: true, data: config ? sanitizeConfigForClient(config) : null });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

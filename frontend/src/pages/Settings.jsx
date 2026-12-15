@@ -604,6 +604,74 @@ export default function Settings() {
         </div>
       </Section>
 
+      {/* AI API Usage & Low-Balance Alert */}
+      <Section icon="💵" title="Consumo y Saldo de APIs (Gemini / OpenAI)">
+        <div className="space-y-4">
+          {botConfig?.aiUsage?.aiQuotaExhausted && (
+            <div className="p-4 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/40 dark:border-red-800 text-red-800 dark:text-red-200 text-sm">
+              <p className="font-semibold">
+                ⚠️ Alerta: Sin saldo o cuota agotada en{' '}
+                {(botConfig.aiUsage.aiLastErrorProvider || 'IA').toUpperCase()}
+              </p>
+              {botConfig.aiUsage.aiLastErrorMessage && (
+                <p className="text-xs mt-1 opacity-90">{botConfig.aiUsage.aiLastErrorMessage}</p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/50">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">Google Gemini</span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 font-medium">
+                  Plan Gratis
+                </span>
+              </div>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">$0.00 USD</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Tokens: {((botConfig?.aiUsage?.geminiInputTokens || 0) + (botConfig?.aiUsage?.geminiOutputTokens || 0)).toLocaleString()}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/50">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">OpenAI</span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 font-medium">
+                  Pago por uso
+                </span>
+              </div>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
+                ${Number(botConfig?.aiUsage?.openaiEstimatedCostUsd || 0).toFixed(4)} USD
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Tokens: {((botConfig?.aiUsage?.openaiInputTokens || 0) + (botConfig?.aiUsage?.openaiOutputTokens || 0)).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <p className="text-xs text-gray-400">
+              Estimación basada en tokens procesados. Si una API devuelve error de saldo/cuota, aparecerá la alerta arriba.
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.post('/config/reset-usage');
+                  queryClient.invalidateQueries({ queryKey: ['bot-config'] });
+                  toast.success('Contadores y alertas reiniciados');
+                } catch {
+                  toast.error('No se pudo reiniciar el consumo');
+                }
+              }}
+              className="text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white underline shrink-0 ml-3"
+            >
+              Reiniciar contadores
+            </button>
+          </div>
+        </div>
+      </Section>
+
       {/* Meta API Credentials */}
       <Section icon="🔑" title="Meta API Credentials">
         <div className="space-y-5">

@@ -95,6 +95,20 @@ const botConfigSchema = new mongoose.Schema(
         '¡Hola! 👋 ¿Pudiste ver nuestro catálogo? Si tienes alguna duda con tallas, precios o envíos, escríbenos por aquí y con gusto te ayudamos.',
     },
 
+    // AI API usage & quota/balance alert tracking
+    aiUsage: {
+      geminiInputTokens: { type: Number, default: 0 },
+      geminiOutputTokens: { type: Number, default: 0 },
+      geminiEstimatedCostUsd: { type: Number, default: 0 },
+      openaiInputTokens: { type: Number, default: 0 },
+      openaiOutputTokens: { type: Number, default: 0 },
+      openaiEstimatedCostUsd: { type: Number, default: 0 },
+      aiQuotaExhausted: { type: Boolean, default: false },
+      aiLastErrorProvider: { type: String, default: '' },
+      aiLastErrorMessage: { type: String, default: '' },
+      aiQuotaExhaustedAt: { type: Date, default: null },
+    },
+
     // Meta credentials stored in DB (page access token, etc.)
     metaPageAccessToken: { type: String, default: '' },
     metaInstagramAccountId: { type: String, default: '' },
