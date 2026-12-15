@@ -238,18 +238,12 @@ export const handleIncomingDM = async (webhookData) => {
       return;
     }
 
-    let replyText;
+    const historyForAI = conversation.messages
+      .slice(-11, -1)
+      .map((m) => ({ role: m.role, content: m.content }));
 
-    if (hasCatalogIntent(msgText)) {
-      replyText = await buildCatalogText();
-    } else {
-      const historyForAI = conversation.messages
-        .slice(-11, -1)
-        .map((m) => ({ role: m.role, content: m.content }));
-
-      const { reply } = await generateAIResponse(msgText, historyForAI);
-      replyText = reply;
-    }
+    const { reply } = await generateAIResponse(msgText, historyForAI);
+    const replyText = reply;
 
     await sendFacebookDM(senderId, replyText);
 

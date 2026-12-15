@@ -254,20 +254,13 @@ export const handleIncomingDM = async (webhookData) => {
       return;
     }
 
-    let replyText;
+    // Build history (last 10 turns to stay within context window)
+    const historyForAI = conversation.messages
+      .slice(-11, -1) // exclude the message we just pushed
+      .map((m) => ({ role: m.role, content: m.content }));
 
-    // Check for catalog intent before hitting the AI
-    if (hasCatalogIntent(msgText)) {
-      replyText = await buildCatalogText();
-    } else {
-      // Build history (last 10 turns to stay within context window)
-      const historyForAI = conversation.messages
-        .slice(-11, -1) // exclude the message we just pushed
-        .map((m) => ({ role: m.role, content: m.content }));
-
-      const { reply } = await generateAIResponse(msgText, historyForAI);
-      replyText = reply;
-    }
+    const { reply } = await generateAIResponse(msgText, historyForAI);
+    const replyText = reply;
 
     // Send reply to Instagram
     await sendInstagramDM(senderId, replyText);

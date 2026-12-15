@@ -5,6 +5,7 @@
  */
 
 import BotConfig from '../models/BotConfig.js';
+import Product from '../models/Product.js';
 import { generateGeminiResponse } from './geminiService.js';
 import { generateOpenAIResponse } from './openaiService.js';
 
@@ -39,6 +40,26 @@ export const generateAIResponse = async (
 
   if (Number(config.exchangeRateBs) > 0) {
     systemPrompt += `\n\nTasa del día: 1 USD = ${config.exchangeRateBs} Bs. Los precios están en dólares ($), pero si el cliente pregunta el precio en bolívares o desea pagar en Bs., multiplica el precio en dólares por ${config.exchangeRateBs} e indícale el monto exacto en Bs. (también aceptamos pagos en dólares).`;
+  }
+
+  // Inject active catalogs/products so AI can send ONLY the specific one the user asks for
+  const products = await Product.find({
+    ...(config.ownerId && { ownerId: config.ownerId }),
+    isActive: true,
+  })
+    .select('name description price currency link category')
+    .lean();
+
+  if (products.length > 0) {
+    const catalogLines = products.map((p) => {
+      let line = `- ${p.name}`;
+      if (p.category) line += ` [${p.category}]`;
+      if (p.description) line += `: ${p.description}`;
+      if (p.price) line += ` | Precio: ${p.price} ${p.currency || 'USD'}`;
+      if (p.link) line += ` | Link: ${p.link}`;
+      return line;
+    });
+    systemPrompt += `\n\nCatálogos y productos disponibles:\n${catalogLines.join('\n')}\n\nREGLA DE CATÁLOGOS: NO envíes todos los catálogos juntos de golpe a menos que el cliente los pida todos. Si el cliente pregunta si tienes catálogo, pregúntale cuál le gustaría ver (mencionando las opciones). Si pregunta por un tema o producto específico (ej. Snoopy, tazas, etc.), busca en la lista y envíale ÚNICAMENTE el catálogo/link que coincide con lo que pidió.`;
   }
 
   if (config.language) {
