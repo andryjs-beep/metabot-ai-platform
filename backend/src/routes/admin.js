@@ -6,6 +6,7 @@
 
 import { Router } from 'express';
 import User from '../models/User.js';
+import { hashPassword } from '../utils/authToken.js';
 import BotConfig from '../models/BotConfig.js';
 import Automation from '../models/Automation.js';
 
@@ -108,6 +109,33 @@ router.put('/users/:id/toggle', async (req, res, next) => {
       success: true,
       data: { id: String(user._id), isActive: user.isActive },
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── PATCH /api/admin/users/:id/password — Reset a user's password ──────────
+router.patch('/users/:id/password', async (req, res, next) => {
+  try {
+    const newPassword = String(req.body?.password || '').trim();
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'La contraseña debe tener al menos 6 caracteres.',
+      });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: { passwordHash: hashPassword(newPassword) } },
+      { new: true }
+    );
+
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'Usuario no encontrado.' });
+    }
+
+    res.json({ success: true, message: 'Contraseña actualizada correctamente.' });
   } catch (error) {
     next(error);
   }

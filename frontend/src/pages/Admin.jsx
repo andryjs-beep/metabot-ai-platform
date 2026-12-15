@@ -1,9 +1,13 @@
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Shield, Users, CheckCircle, XCircle, Loader2 } from 'lucide-react'
+import { Shield, Users, CheckCircle, XCircle, Loader2, KeyRound } from 'lucide-react'
 import { api } from '../api/client.js'
 
 export default function Admin() {
   const queryClient = useQueryClient()
+  const [resetUser, setResetUser] = useState(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [resetFeedback, setResetFeedback] = useState('')
 
   const { data: users, isLoading, error } = useQuery({
     queryKey: ['admin-users'],
@@ -21,6 +25,16 @@ export default function Admin() {
     mutationFn: ({ id, plan }) => api.put(`/admin/users/${id}/plan`, { plan }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    },
+  })
+
+  const resetPasswordMutation = useMutation({
+    mutationFn: ({ id, password }) => api.patch(`/admin/users/${id}/password`, { password }),
+    onSuccess: () => {
+      setResetUser(null)
+      setNewPassword('')
+      setResetFeedback('Contraseña actualizada correctamente.')
+      setTimeout(() => setResetFeedback(''), 4000)
     },
   })
 
@@ -139,26 +153,91 @@ export default function Admin() {
                   )}
                 </td>
                 <td className="px-5 py-4 text-right">
-                  {u.role !== 'admin' && (
+                  <div className="inline-flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => toggleMutation.mutate(u.id)}
-                      disabled={toggleMutation.isPending}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                        u.isActive
-                          ? 'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400'
-                          : 'bg-green-50 text-green-600 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-400'
-                      }`}
+                      onClick={() => {
+                        setResetUser(u)
+                        setNewPassword('')
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-300 transition-colors"
                     >
-                      {u.isActive ? 'Desactivar' : 'Activar'}
+                      <KeyRound size={13} />
+                      Cambiar clave
                     </button>
-                  )}
+                    {u.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => toggleMutation.mutate(u.id)}
+                        disabled={toggleMutation.isPending}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                          u.isActive
+                            ? 'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400'
+                            : 'bg-green-50 text-green-600 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-400'
+                        }`}
+                      >
+                        {u.isActive ? 'Desactivar' : 'Activar'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {resetFeedback && (
+        <div className="p-3 rounded-xl bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-800 text-xs font-semibold text-green-700 dark:text-green-300">
+          {resetFeedback}
+        </div>
+      )}
+
+      {resetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 w-full max-w-md p-6 space-y-4 shadow-xl">
+            <div>
+              <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                Restablecer contraseña
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Usuario: <strong>{resetUser.name || resetUser.email}</strong> ({resetUser.email})
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                Nueva contraseña (mín. 6 caracteres)
+              </label>
+              <input
+                type="text"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Ej: NuevaClave2026"
+                className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setResetUser(null)}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={newPassword.trim().length < 6 || resetPasswordMutation.isPending}
+                onClick={() =>
+                  resetPasswordMutation.mutate({ id: resetUser.id, password: newPassword.trim() })
+                }
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50"
+              >
+                {resetPasswordMutation.isPending ? 'Guardando...' : 'Guardar clave'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
