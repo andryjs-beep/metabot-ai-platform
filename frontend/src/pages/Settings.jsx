@@ -607,14 +607,14 @@ export default function Settings() {
       {/* AI API Usage & Low-Balance Alert */}
       <Section icon="💵" title="Consumo y Saldo de APIs (Gemini / OpenAI)">
         <div className="space-y-4">
-          {botConfig?.aiUsage?.aiQuotaExhausted && (
+          {config?.aiUsage?.aiQuotaExhausted && (
             <div className="p-4 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/40 dark:border-red-800 text-red-800 dark:text-red-200 text-sm">
               <p className="font-semibold">
                 ⚠️ Alerta: Sin saldo o cuota agotada en{' '}
-                {(botConfig.aiUsage.aiLastErrorProvider || 'IA').toUpperCase()}
+                {(config.aiUsage.aiLastErrorProvider || 'IA').toUpperCase()}
               </p>
-              {botConfig.aiUsage.aiLastErrorMessage && (
-                <p className="text-xs mt-1 opacity-90">{botConfig.aiUsage.aiLastErrorMessage}</p>
+              {config.aiUsage.aiLastErrorMessage && (
+                <p className="text-xs mt-1 opacity-90">{config.aiUsage.aiLastErrorMessage}</p>
               )}
             </div>
           )}
@@ -629,7 +629,7 @@ export default function Settings() {
               </div>
               <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">$0.00 USD</p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Tokens: {((botConfig?.aiUsage?.geminiInputTokens || 0) + (botConfig?.aiUsage?.geminiOutputTokens || 0)).toLocaleString()}
+                Tokens: {((config?.aiUsage?.geminiInputTokens || 0) + (config?.aiUsage?.geminiOutputTokens || 0)).toLocaleString()}
               </p>
             </div>
 
@@ -641,10 +641,10 @@ export default function Settings() {
                 </span>
               </div>
               <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
-                ${Number(botConfig?.aiUsage?.openaiEstimatedCostUsd || 0).toFixed(4)} USD
+                ${Number(config?.aiUsage?.openaiEstimatedCostUsd || 0).toFixed(4)} USD
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Tokens: {((botConfig?.aiUsage?.openaiInputTokens || 0) + (botConfig?.aiUsage?.openaiOutputTokens || 0)).toLocaleString()}
+                Tokens: {((config?.aiUsage?.openaiInputTokens || 0) + (config?.aiUsage?.openaiOutputTokens || 0)).toLocaleString()}
               </p>
             </div>
           </div>
