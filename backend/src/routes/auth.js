@@ -32,6 +32,7 @@ const META_OAUTH_SCOPES = [
   'instagram_basic',
   'instagram_manage_comments',
   'instagram_manage_messages',
+  'ads_read',
 ].join(',');
 
 // In-memory store for short-lived OAuth state tokens (10 min TTL)

@@ -77,6 +77,8 @@ export default function Automations() {
   const [customAdPlatform, setCustomAdPlatform] = useState('instagram')
   const [extraAdPosts, setExtraAdPosts] = useState([])
   const [bulkSaving, setBulkSaving] = useState(false)
+  const [adsLoading, setAdsLoading] = useState(false)
+  const [adsFeedback, setAdsFeedback] = useState('')
 
   const { data: postsResponse, isFetching: postsLoading, refetch: refetchPosts } = useQuery({
     queryKey: ['meta-posts', platformFilter],
@@ -694,11 +696,50 @@ export default function Automations() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
-              {/* Agregar ID de anuncio / dark post */}
-              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2">
-                <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                  ¿Tienes un anuncio activo que no sale en la lista? Pega su Post/Media ID:
-                </p>
+              {/* Agregar ID de anuncio / dark post o importar desde Meta Ads */}
+              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                    Anuncios activos de Meta Ads o ID manual:
+                  </p>
+                  <button
+                    type="button"
+                    disabled={adsLoading}
+                    onClick={async () => {
+                      setAdsLoading(true)
+                      setAdsFeedback('')
+                      try {
+                        const res = await api.get('/automations/ads')
+                        const imported = Array.isArray(res.data?.data) ? res.data.data : []
+                        if (imported.length === 0) {
+                          setAdsFeedback('No se encontraron anuncios activos en tus cuentas publicitarias.')
+                        } else {
+                          setExtraAdPosts((prev) => {
+                            const existingKeys = new Set(prev.map((x) => `${x.platform}:${x.postId || x.id}`))
+                            const news = imported.filter((x) => !existingKeys.has(`${x.platform}:${x.postId}`))
+                            return [...news, ...prev]
+                          })
+                          setAdsFeedback(`Se importaron ${imported.length} anuncio(s) activo(s).`)
+                        }
+                      } catch (err) {
+                        setAdsFeedback(
+                          err?.response?.data?.error || 'Error al importar anuncios activos de Meta.'
+                        )
+                      } finally {
+                        setAdsLoading(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                  >
+                    {adsLoading && <Loader2 size={13} className="animate-spin" />}
+                    Importar Anuncios Activos
+                  </button>
+                </div>
+                {adsFeedback && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                    {adsFeedback}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={customAdPlatform}

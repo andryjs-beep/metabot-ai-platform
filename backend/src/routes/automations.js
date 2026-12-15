@@ -12,6 +12,7 @@
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import Automation from '../models/Automation.js';
+import BotConfig from '../models/BotConfig.js';
 import User from '../models/User.js';
 import { PLAN_LIMITS } from './admin.js';
 import { getInstagramPosts, getFacebookPosts } from '../services/metaApi.js';
@@ -69,6 +70,80 @@ router.get('/', async (req, res, next) => {
     res.json({ success: true, data: automations });
   } catch (error) {
     next(error);
+  }
+});
+
+// ─── GET /ads — Fetch active Meta Ads & their post/media IDs ─────────────────
+router.get('/ads', async (req, res) => {
+  try {
+    const config = await BotConfig.getSingleton();
+    const token = config?.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN;
+
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        error: 'No hay token de Meta conectado. Conecta tu cuenta en Settings primero.',
+      });
+    }
+
+    const accountsRes = await fetch(
+      `https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_status&access_token=${encodeURIComponent(token)}`
+    );
+    const accountsData = await accountsRes.json();
+
+    if (!accountsRes.ok || accountsData?.error) {
+      const msg = accountsData?.error?.message || 'No se pudieron leer las cuentas publicitarias.';
+      return res.status(400).json({
+        success: false,
+        error: `${msg} (Asegúrate de reconectar Meta en Settings para otorgar el permiso ads_read).`,
+      });
+    }
+
+    const adAccounts = Array.isArray(accountsData?.data) ? accountsData.data : [];
+    const activeAds = [];
+
+    for (const acc of adAccounts.slice(0, 5)) {
+      const adsUrl = `https://graph.facebook.com/v21.0/${acc.id}/ads?effective_status=${encodeURIComponent(
+        '["ACTIVE"]'
+      )}&fields=id,name,creative{effective_object_story_id,effective_instagram_media_id,thumbnail_url}&limit=25&access_token=${encodeURIComponent(
+        token
+      )}`;
+      const adsRes = await fetch(adsUrl);
+      const adsData = await adsRes.json();
+      if (!adsRes.ok || !Array.isArray(adsData?.data)) continue;
+
+      for (const ad of adsData.data) {
+        const igId = ad.creative?.effective_instagram_media_id;
+        const fbId = ad.creative?.effective_object_story_id;
+        const thumbnail = ad.creative?.thumbnail_url || null;
+
+        if (igId) {
+          activeAds.push({
+            postId: String(igId),
+            platform: 'instagram',
+            title: `[Anuncio] ${ad.name || igId}`,
+            thumbnail,
+            adId: ad.id,
+          });
+        }
+        if (fbId) {
+          activeAds.push({
+            postId: String(fbId),
+            platform: 'facebook',
+            title: `[Anuncio] ${ad.name || fbId}`,
+            thumbnail,
+            adId: ad.id,
+          });
+        }
+      }
+    }
+
+    res.json({ success: true, data: activeAds });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Error consultando anuncios activos de Meta.',
+    });
   }
 });
 
