@@ -71,6 +71,12 @@ export default function Automations() {
   const [flow, setFlow] = useState(DEFAULT_FLOW)
   const [saved, setSaved] = useState(false)
   const [localFlows, setLocalFlows] = useState({})
+  const [bulkModalOpen, setBulkModalOpen] = useState(false)
+  const [bulkSelectedKeys, setBulkSelectedKeys] = useState([])
+  const [customAdId, setCustomAdId] = useState('')
+  const [customAdPlatform, setCustomAdPlatform] = useState('instagram')
+  const [extraAdPosts, setExtraAdPosts] = useState([])
+  const [bulkSaving, setBulkSaving] = useState(false)
 
   const { data: postsResponse, isFetching: postsLoading, refetch: refetchPosts } = useQuery({
     queryKey: ['meta-posts', platformFilter],
@@ -361,6 +367,17 @@ export default function Automations() {
                   <Save size={16} />
                 )}
                 {saved ? '¡Flujo Guardado!' : 'Guardar Flujo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const currentKey = `${selectedPost.platform}:${selectedPost.id}`
+                  setBulkSelectedKeys([currentKey])
+                  setBulkModalOpen(true)
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all"
+              >
+                Aplicar a varios posts
               </button>
             </div>
 
@@ -653,6 +670,210 @@ export default function Automations() {
           </div>
         ) : null}
       </div>
+
+      {/* Modal: Aplicar flujo a múltiples publicaciones / anuncios */}
+      {bulkModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 w-full max-w-2xl max-h-[85vh] flex flex-col shadow-xl">
+            <div className="p-5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                  Aplicar este flujo a múltiples publicaciones
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Marca los posts de Instagram/Facebook o agrega el ID de un anuncio activo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkModalOpen(false)}
+                className="text-sm text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Agregar ID de anuncio / dark post */}
+              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2">
+                <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                  ¿Tienes un anuncio activo que no sale en la lista? Pega su Post/Media ID:
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={customAdPlatform}
+                    onChange={(e) => setCustomAdPlatform(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-white"
+                  >
+                    <option value="instagram">Instagram</option>
+                    <option value="facebook">Facebook</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={customAdId}
+                    onChange={(e) => setCustomAdId(e.target.value)}
+                    placeholder="Ej: 18002195616019532"
+                    className="flex-1 min-w-[180px] px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanId = customAdId.trim()
+                      if (!cleanId) return
+                      const key = `${customAdPlatform}:${cleanId}`
+                      if (!extraAdPosts.some((p) => `${p.platform}:${p.id}` === key)) {
+                        setExtraAdPosts((prev) => [
+                          ...prev,
+                          {
+                            id: cleanId,
+                            platform: customAdPlatform,
+                            title: `Anuncio / Post ID: ${cleanId}`,
+                            imageUrl: null,
+                          },
+                        ])
+                      }
+                      if (!bulkSelectedKeys.includes(key)) {
+                        setBulkSelectedKeys((prev) => [...prev, key])
+                      }
+                      setCustomAdId('')
+                    }}
+                    className="px-3 py-2 text-xs font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700"
+                  >
+                    + Agregar ID
+                  </button>
+                </div>
+              </div>
+
+              {/* Acciones rápidas */}
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-gray-500 dark:text-gray-400">
+                  Seleccionadas: <strong>{bulkSelectedKeys.length}</strong>
+                </span>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBulkSelectedKeys(
+                        [...livePosts, ...extraAdPosts].map((p) => `${p.platform}:${p.id}`)
+                      )
+                    }
+                    className="text-purple-600 dark:text-purple-400 hover:underline font-medium"
+                  >
+                    Seleccionar todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkSelectedKeys([])}
+                    className="text-gray-500 hover:underline"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+              </div>
+
+              {/* Lista de publicaciones */}
+              <div className="space-y-2">
+                {[...extraAdPosts, ...livePosts].map((p) => {
+                  const key = `${p.platform}:${p.id}`
+                  const checked = bulkSelectedKeys.includes(key)
+                  return (
+                    <label
+                      key={key}
+                      className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-purple-400 bg-purple-50/60 dark:bg-purple-950/30 dark:border-purple-700'
+                          : 'border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setBulkSelectedKeys((prev) =>
+                            prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+                          )
+                        }
+                        className="h-4 w-4 accent-purple-600 rounded"
+                      />
+                      {p.imageUrl ? (
+                        <img
+                          src={p.imageUrl}
+                          alt=""
+                          className="w-10 h-10 rounded-lg object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs font-bold text-gray-500 shrink-0">
+                          {p.platform === 'instagram' ? 'IG' : 'FB'}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <span
+                          className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full mr-2 ${
+                            p.platform === 'instagram'
+                              ? 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300'
+                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                          }`}
+                        >
+                          {p.platform}
+                        </span>
+                        <p className="text-xs text-gray-800 dark:text-gray-200 truncate mt-0.5">
+                          {p.title || p.caption || `(Publicación ${p.id})`}
+                        </p>
+                      </div>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setBulkModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={bulkSaving || bulkSelectedKeys.length === 0}
+                onClick={async () => {
+                  setBulkSaving(true)
+                  try {
+                    const allCandidates = [...extraAdPosts, ...livePosts]
+                    const targetPosts = bulkSelectedKeys
+                      .map((key) => {
+                        const found = allCandidates.find((p) => `${p.platform}:${p.id}` === key)
+                        if (!found) return null
+                        return {
+                          postId: found.id,
+                          platform: found.platform,
+                          postTitle: found.title || found.caption || `Post ${found.id}`,
+                          postImageUrl: found.imageUrl || null,
+                        }
+                      })
+                      .filter(Boolean)
+
+                    await api.post('/automations/bulk-apply', { posts: targetPosts, flow })
+                    await queryClient.invalidateQueries({ queryKey: ['automations'] })
+                    setBulkModalOpen(false)
+                    setSaved(true)
+                    setTimeout(() => setSaved(false), 3000)
+                  } catch (err) {
+                    console.error('Error applying bulk flow:', err)
+                  } finally {
+                    setBulkSaving(false)
+                  }
+                }}
+                className="flex items-center gap-2 px-5 py-2 text-sm font-semibold rounded-xl bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50"
+              >
+                {bulkSaving && <Loader2 size={15} className="animate-spin" />}
+                Aplicar a {bulkSelectedKeys.length} publicaciones
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

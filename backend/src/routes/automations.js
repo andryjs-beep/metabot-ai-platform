@@ -144,6 +144,55 @@ router.post(
   }
 );
 
+// ─── POST /bulk-apply — Apply a flow configuration to multiple posts/ads ──────
+router.post(
+  '/bulk-apply',
+  [
+    body('posts').isArray({ min: 1 }).withMessage('Selecciona al menos una publicación'),
+    body('flow').isObject().withMessage('La configuración del flujo es requerida'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { posts, flow } = req.body;
+      const cleanReplies = Array.isArray(flow.commentReplies)
+        ? flow.commentReplies.map((r) => String(r).trim()).filter(Boolean).slice(0, 10)
+        : [];
+
+      const results = [];
+      for (const p of posts) {
+        if (!p?.postId || !p?.platform) continue;
+        const doc = await Automation.findOneAndUpdate(
+          { ownerId: req.user.id, postId: String(p.postId).trim(), platform: p.platform },
+          {
+            $set: {
+              postTitle: p.postTitle || `Post ${p.postId}`,
+              postImageUrl: p.postImageUrl || null,
+              isActive: flow.isActive ?? true,
+              useAI: flow.useAI ?? true,
+              triggerType: flow.triggerType || 'all',
+              keywords: Array.isArray(flow.keywords) ? flow.keywords : [],
+              commentReplies: cleanReplies,
+              dmFlow: flow.dmFlow || {},
+            },
+            $setOnInsert: {
+              ownerId: req.user.id,
+              postId: String(p.postId).trim(),
+              platform: p.platform,
+            },
+          },
+          { upsert: true, new: true }
+        );
+        results.push(doc);
+      }
+
+      res.json({ success: true, count: results.length, data: results });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // ─── PUT /:id — Update existing automation ────────────────────────────────────
 router.put(
   '/:id',
