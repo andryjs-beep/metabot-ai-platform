@@ -711,15 +711,22 @@ export default function Automations() {
                       try {
                         const res = await api.get('/automations/ads')
                         const imported = Array.isArray(res.data?.data) ? res.data.data : []
+                        const warnings = Array.isArray(res.data?.warnings)
+                          ? res.data.warnings.filter(Boolean)
+                          : []
                         if (imported.length === 0) {
-                          setAdsFeedback('No se encontraron anuncios activos para la Fanpage/Instagram conectada en esta cuenta.')
+                          const detail = warnings.length ? ` ${warnings.join(' ')}` : ''
+                          setAdsFeedback(
+                            `No se encontraron anuncios activos para la Fanpage/Instagram conectada en esta cuenta.${detail}`
+                          )
                         } else {
                           setExtraAdPosts((prev) => {
                             const existingKeys = new Set(prev.map((x) => `${x.platform}:${x.postId || x.id}`))
                             const news = imported.filter((x) => !existingKeys.has(`${x.platform}:${x.postId}`))
                             return [...news, ...prev]
                           })
-                          setAdsFeedback(`Se importaron ${imported.length} anuncio(s) activo(s).`)
+                          const detail = warnings.length ? ` Avisos: ${warnings.join(' ')}` : ''
+                          setAdsFeedback(`Se importaron ${imported.length} anuncio(s) activo(s).${detail}`)
                         }
                       } catch (err) {
                         setAdsFeedback(
