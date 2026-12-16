@@ -23,6 +23,8 @@ import automationsRoutes from './routes/automations.js';
 import adminRoutes from './routes/admin.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { startRemarketingScheduler } from './services/remarketingService.js';
+import Automation from './models/Automation.js';
+import BotConfig from './models/BotConfig.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -170,6 +172,45 @@ app.use((err, _req, res, _next) => {
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 const start = async () => {
   await connectDB();
+
+  // Remove the old single-tenant unique index {platform, postId}. If it
+  // survives, two platform accounts cannot save a flow for the same post.
+  try {
+    const indexes = await Automation.collection.indexes();
+    for (const idx of indexes) {
+      const keys = Object.keys(idx.key || {});
+      const isLegacy =
+        idx.unique &&
+        keys.length === 2 &&
+        keys.includes('platform') &&
+        keys.includes('postId') &&
+        !keys.includes('ownerId');
+      if (isLegacy) {
+        await Automation.collection.dropIndex(idx.name);
+        console.log(`🧹 Índice legacy eliminado: ${idx.name}`);
+      }
+    }
+  } catch (error) {
+    console.warn('⚠️ No se pudo revisar el índice legacy:', error.message);
+  }
+
+  // Sync indexes on startup: removes legacy single-tenant indexes (for example
+  // the old unique {platform, postId} index) that would block two accounts from
+  // saving automations for the same post, and guarantees per-tenant uniqueness.
+  try {
+    await Automation.syncIndexes();
+    console.log('✅ Índices de Automation sincronizados');
+  } catch (error) {
+    console.error('⚠️ No se pudieron sincronizar los índices de Automation:', error.message);
+  }
+
+  try {
+    await BotConfig.syncIndexes();
+    console.log('✅ Índices de BotConfig sincronizados');
+  } catch (error) {
+    console.error('⚠️ No se pudieron sincronizar los índices de BotConfig:', error.message);
+  }
+
   startRemarketingScheduler();
   app.listen(PORT, () => {
     console.log(`🚀 MetaBot server running on http://localhost:${PORT}`);

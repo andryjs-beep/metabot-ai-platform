@@ -27,6 +27,17 @@ const validate = (req, res, next) => {
   next();
 };
 
+// Turns noisy Meta errors into actionable messages for the UI.
+const describeMetaError = (platform, message = '') => {
+  if (/impersonating a user's page|pages_read_engagement|permission/i.test(message)) {
+    return `${platform}: Meta ya no tiene permisos sobre la Fanpage/Instagram conectada. Ve a Settings, pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios; si desmarcas una, esa otra cuenta pierde el acceso.`;
+  }
+  if (/expired|session|validating access token/i.test(message)) {
+    return `${platform}: la conexión con Meta expiró. Reconecta la cuenta en Settings.`;
+  }
+  return `${platform}: ${message}`;
+};
+
 // ─── GET /posts — Fetch live Instagram & Facebook posts ───────────────────────
 router.get('/posts', async (req, res) => {
   const platform = req.query.platform || 'all';
@@ -38,7 +49,7 @@ router.get('/posts', async (req, res) => {
       const igPosts = await getInstagramPosts(20);
       results.push(...igPosts);
     } catch (err) {
-      warnings.push(`Instagram: ${err.message}`);
+      warnings.push(describeMetaError('Instagram', err.message));
     }
   }
 
@@ -47,7 +58,7 @@ router.get('/posts', async (req, res) => {
       const fbPosts = await getFacebookPosts(20);
       results.push(...fbPosts);
     } catch (err) {
-      warnings.push(`Facebook: ${err.message}`);
+      warnings.push(describeMetaError('Facebook', err.message));
     }
   }
 
@@ -334,8 +345,9 @@ router.post(
           { ownerId: req.user.id, postId: String(p.postId).trim(), platform: p.platform },
           {
             $set: {
-              postTitle: p.postTitle || `Post ${p.postId}`,
-              postImageUrl: p.postImageUrl || null,
+              postCaption: p.postCaption || p.postTitle || '',
+              postThumbnail: p.postThumbnail || p.postImageUrl || null,
+              postPermalink: p.postPermalink || null,
               isActive: flow.isActive ?? true,
               useAI: flow.useAI ?? true,
               triggerType: flow.triggerType || 'all',

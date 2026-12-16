@@ -101,6 +101,217 @@ const describePageConflict = (conflict) => {
   }). Cada Fanpage e Instagram solo puede usarse en una cuenta. Desconéctala allí o elige otro activo.`;
 };
 
+// Normalizes the /me/accounts response into the shape stored in BotConfig.
+const mapGraphPages = (rawPages = []) =>
+  rawPages.map((page) => ({
+    pageId: page.id,
+    pageName: page.name || 'Facebook Page',
+    pageAccessToken: page.access_token || '',
+    instagramAccountId: page.instagram_business_account?.id || '',
+    instagramUsername: page.instagram_business_account?.username || '',
+  }));
+
+// Fetches the pages this authorization currently has access to. Used to get a
+// fresh Page token when the user re-selects a page or reconnects.
+const fetchGrantedPages = async (userAccessToken, limit = 100) => {
+  if (!userAccessToken) return null;
+  try {
+    const params = new URLSearchParams({
+      fields: 'id,name,access_token,instagram_business_account{id,username}',
+      limit: String(limit),
+      access_token: userAccessToken,
+    });
+    const res = await fetch(`${GRAPH_BASE_URL}/me/accounts?${params}`);
+    const data = await res.json();
+    if (!res.ok) {
+      console.warn(`⚠️ [Meta /me/accounts] ${data?.error?.message || res.status}`);
+      return null;
+    }
+    return mapGraphPages(Array.isArray(data?.data) ? data.data : []);
+  } catch (err) {
+    console.warn(`⚠️ [Meta /me/accounts] ${err.message}`);
+    return null;
+  }
+};
+
+/**
+ * When any platform account authorizes Meta, the same Facebook login is used for
+ * all of them. Refresh the Page tokens of the other accounts for every Page that
+ * still appears in the authorization, and flag the ones that disappeared so the
+ * UI can ask the user to reconnect without unchecking pages.
+ */
+const syncOtherTenantPages = async (currentOwnerId, grantedPages) => {
+  try {
+    const others = await BotConfig.find({
+      ownerId: { $ne: currentOwnerId },
+      metaPageId: { $nin: ['', null] },
+    })
+      .select('ownerId metaPageId metaPageName metaPageAccessToken metaInstagramAccountId')
+      .lean();
+
+    for (const other of others) {
+      const match = grantedPages.find((p) => String(p.pageId) === String(other.metaPageId));
+      if (match) {
+        const updates = {
+          metaPageAccessToken: match.pageAccessToken,
+          metaPageName: match.pageName,
+          metaPageNeedsReconnect: false,
+        };
+        if (match.instagramAccountId) {
+          updates.metaInstagramAccountId = match.instagramAccountId;
+          updates.metaInstagramUsername = match.instagramUsername;
+        }
+        await BotConfig.updateOne({ _id: other._id }, { $set: updates });
+        // Re-subscribe the app so webhooks keep arriving after the token refresh.
+        if (match.pageAccessToken) {
+          await subscribePageBestEffort(
+            match.pageId,
+            match.pageAccessToken,
+            match.instagramAccountId
+          );
+        }
+        console.log(
+          `🔗 [Meta OAuth] Token actualizado para la cuenta ${other.ownerId} (${match.pageName})`
+        );
+      } else {
+        // The Page is not in this authorization. Only flag it if its stored
+        // token really stopped working, to avoid false alarms.
+        const accessError = await validatePageAccess(
+          other.metaPageId,
+          other.metaPageAccessToken
+        );
+        if (accessError) {
+          await BotConfig.updateOne(
+            { _id: other._id },
+            { $set: { metaPageNeedsReconnect: true } }
+          );
+          console.warn(
+            `⚠️ [Meta OAuth] La Fanpage ${other.metaPageId} (${other.metaPageName || 'sin nombre'}) de la cuenta ${other.ownerId} ya no tiene permisos. Esa cuenta debe reconectar manteniendo TODAS las páginas marcadas.`
+          );
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`⚠️ [Meta OAuth] No se pudieron sincronizar las demás cuentas: ${err.message}`);
+  }
+};
+
+const pageAccessCache = new Map();
+
+/**
+ * Lightweight check that the stored Page token can still read the Page feed.
+ * This is exactly the permission needed by posts, comments and automations, so
+ * it detects revoked/expired connections before the user tries to use them.
+ */
+const validatePageAccess = async (pageId, pageAccessToken) => {
+  if (!pageId || !pageAccessToken) return null;
+  const cacheKey = `${pageId}:${pageAccessToken.slice(-16)}`;
+  const cached = pageAccessCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.error;
+
+  try {
+    const res = await fetch(
+      `${GRAPH_BASE_URL}/${pageId}/posts?limit=1&fields=id&access_token=${encodeURIComponent(
+        pageAccessToken
+      )}`
+    );
+    const data = await res.json();
+    const error = res.ok ? null : data?.error?.message || 'No se pudo validar el acceso a la Fanpage.';
+    pageAccessCache.set(cacheKey, { at: Date.now(), error });
+    return error;
+  } catch {
+    // Network hiccups should not mark a connection as broken.
+    return null;
+  }
+};
+
+const describePageAccessError = (error) => {
+  if (!error) return null;
+  if (/impersonating a user's page|pages_read_engagement|permission/i.test(error)) {
+    return 'Meta ya no tiene permisos sobre esta Fanpage. Pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios; si desmarcas una, esa otra cuenta pierde el acceso.';
+  }
+  if (/expired|session|validating access token/i.test(error)) {
+    return 'La conexión con Meta expiró. Pulsa "Reconectar cuenta" para renovarla.';
+  }
+  return `Meta reporta un problema con esta Fanpage: ${error}`;
+};
+
+/**
+ * Legacy configs may have a Page token without metaPageId/metaInstagramAccountId
+ * (they were connected through environment variables). Completing those fields
+ * makes ownership visible to the conflict checks and keeps webhooks correctly
+ * routed instead of treating the Page as unowned.
+ */
+const igLookupCache = new Map();
+
+const hydrateMetaIdentity = async (config) => {
+  if (!config?.metaPageAccessToken) return config;
+
+  const updates = {};
+  let pageId = config.metaPageId || '';
+
+  if (!pageId) {
+    // Recover the Page identity from the stored page list. Do not call /me with
+    // an unknown token type: if it were a user token, /me would return the user
+    // and we could wrongly claim their Facebook profile as the Page.
+    const stored = (config.metaAvailablePages || []).find(
+      (p) =>
+        p.pageId &&
+        p.pageAccessToken &&
+        String(p.pageAccessToken) === String(config.metaPageAccessToken)
+    );
+    if (stored) {
+      pageId = String(stored.pageId);
+      updates.metaPageId = pageId;
+      updates.metaPageName = stored.pageName || config.metaPageName || '';
+    }
+  }
+
+  if (pageId && !config.metaInstagramAccountId) {
+    const cacheKey = `${pageId}:${config.metaPageAccessToken.slice(-16)}`;
+    const cached = igLookupCache.get(cacheKey);
+    const recentlyChecked = cached && Date.now() - cached.at < 30 * 60 * 1000;
+
+    // Reuse the IG found in the stored page list before calling Graph.
+    const storedIg = (config.metaAvailablePages || []).find(
+      (p) => p.pageId === pageId && p.instagramAccountId
+    );
+    if (storedIg) {
+      updates.metaInstagramAccountId = storedIg.instagramAccountId;
+      updates.metaInstagramUsername = storedIg.instagramUsername || '';
+    } else if (!recentlyChecked) {
+      try {
+        const res = await fetch(
+          `${GRAPH_BASE_URL}/${pageId}?fields=instagram_business_account{id,username}&access_token=${encodeURIComponent(
+            config.metaPageAccessToken
+          )}`
+        );
+        const data = await res.json();
+        if (res.ok && data?.instagram_business_account?.id) {
+          updates.metaInstagramAccountId = data.instagram_business_account.id;
+          updates.metaInstagramUsername = data.instagram_business_account.username || '';
+        }
+      } catch {
+        // Non-critical.
+      } finally {
+        igLookupCache.set(cacheKey, { at: Date.now() });
+      }
+    }
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await BotConfig.updateOne({ _id: config._id }, { $set: updates });
+    config.set(updates);
+    console.log(
+      `🩹 [Meta Config] Datos completados para ${config.ownerId}: pageId=${config.metaPageId}, IG=${
+        config.metaInstagramAccountId || '-'
+      }`
+    );
+  }
+
+  return config;
+};
+
 const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = '') => {
   try {
     const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
@@ -253,6 +464,7 @@ router.get('/me', requireAuth, (req, res) => {
 router.get('/meta-config', requireAuth, async (req, res, next) => {
   try {
     const config = await BotConfig.getForUser(req.user.id);
+    await hydrateMetaIdentity(config);
 
     // Page/IG status must reflect this account's own connection. Environment
     // credentials are only shown for a legacy single-tenant install, never when
@@ -273,6 +485,14 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
       instagramAccountId: config.metaInstagramAccountId,
     });
 
+    // Detect revoked/expired Page permissions so the user sees it in Settings
+    // instead of discovering it later when posts or automations fail.
+    const rawPageAccessError = await validatePageAccess(
+      config.metaPageId,
+      config.metaPageAccessToken
+    );
+    const pageAccessError = describePageAccessError(rawPageAccessError);
+
     res.json({
       success: true,
       data: {
@@ -292,6 +512,8 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
           name: config.metaPageName || null,
         },
         pageConflict: conflict ? describePageConflict(conflict) : null,
+        pageAccessError,
+        needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
           configured: Boolean(appId),
@@ -357,7 +579,10 @@ router.post(
       }
 
       const updates = {};
-      if (pageAccessToken !== undefined) updates.metaPageAccessToken = pageAccessToken;
+      if (pageAccessToken !== undefined) {
+        updates.metaPageAccessToken = pageAccessToken;
+        if (String(pageAccessToken).trim()) updates.metaPageNeedsReconnect = false;
+      }
       if (instagramAccountId !== undefined) updates.metaInstagramAccountId = instagramAccountId;
       if (appId !== undefined) updates.metaAppId = appId;
       if (appSecret !== undefined) updates.metaAppSecret = appSecret;
@@ -412,6 +637,7 @@ router.get('/meta/login', requireAuth, async (req, res, next) => {
       ownerId: req.user.id,
       redirectUri,
       frontendUrl,
+      preferredPageId: String(req.query.pageId || ''),
     });
 
     const params = new URLSearchParams({
@@ -420,8 +646,17 @@ router.get('/meta/login', requireAuth, async (req, res, next) => {
       state,
       scope: META_OAUTH_SCOPES,
       response_type: 'code',
-      auth_type: 'rerequest',
     });
+
+    // Re-asking for permissions is only needed when there is no working
+    // connection. On a normal reconnect it reopens the page-selection dialog,
+    // where unchecking a page would revoke access for the other platform
+    // account that shares the same Facebook login.
+    const forceReauth =
+      req.query.rerequest === '1' ||
+      !config.metaPageAccessToken ||
+      Boolean(config.metaPageNeedsReconnect);
+    if (forceReauth) params.set('auth_type', 'rerequest');
 
     const authUrl = `${OAUTH_DIALOG_URL}?${params.toString()}`;
 
@@ -565,9 +800,8 @@ router.get('/meta/callback', async (req, res) => {
             }
 
             if (pData?.id) {
-              if (!pData.access_token) {
-                pData.access_token = userAccessToken;
-              }
+              // Never use the user token as a Page token: it triggers
+              // "must be granted before impersonating a user's page".
               rawPages.push(pData);
             }
           }
@@ -606,15 +840,9 @@ router.get('/meta/callback', async (req, res) => {
       }
     }
 
-    const pages = rawPages.map((page) => ({
-      pageId: page.id,
-      pageName: page.name || 'Facebook Page',
-      pageAccessToken: page.access_token || '',
-      instagramAccountId: page.instagram_business_account?.id || '',
-      instagramUsername: page.instagram_business_account?.username || '',
-    }));
+    const detectedPages = mapGraphPages(rawPages);
 
-    if (pages.length === 0) {
+    if (detectedPages.length === 0) {
       let permSummary = '';
       try {
         const permRes = await fetch(
@@ -638,10 +866,43 @@ router.get('/meta/callback', async (req, res) => {
       );
     }
 
+    // Only keep pages with a real Page access token. The user token is not a
+    // valid substitute: Meta rejects it with "impersonating a user's page".
+    const pages = detectedPages.filter((p) => p.pageAccessToken);
+    if (pages.length === 0) {
+      return redirectWithError(
+        'Meta detectó tus Fanpages pero no entregó un token de Página. Vuelve a conectar y asegúrate de marcar tus Páginas y aceptar todos los permisos (pages_show_list, pages_read_engagement y pages_manage_metadata).'
+      );
+    }
+
     // 4. Link the page/IG to this platform account only if it is not already
     //    linked to another account. All businesses can share the same Facebook
     //    login, but each Fanpage/Instagram must belong to a single account.
     const currentConfig = await BotConfig.getForUser(stateEntry.ownerId);
+    // Recover the Page this account already had (legacy configs) before choosing.
+    await hydrateMetaIdentity(currentConfig);
+
+    // A reconnect must never switch this account to a different Page because
+    // its own Page was unchecked in the Facebook dialog. Keep the connection
+    // untouched and ask the user to retry including all their Pages.
+    const currentPageId = String(currentConfig.metaPageId || '');
+    if (currentPageId && !pages.some((p) => String(p.pageId) === currentPageId)) {
+      await syncOtherTenantPages(stateEntry.ownerId, pages);
+      return redirectWithError(
+        'Meta no devolvió tu Fanpage actual. Vuelve a pulsar "Reconectar cuenta" y deja marcada tu Fanpage (y las de tus otros negocios). No se cambió nada en esta cuenta.'
+      );
+    }
+
+    // Complete legacy configs that only had a Page token, so their Page can be
+    // recognized as owned and is not stolen by the account being connected.
+    const allConfigs = await BotConfig.find({}).select(
+      '_id ownerId metaPageId metaPageAccessToken metaAvailablePages'
+    );
+    for (const c of allConfigs) {
+      if (String(c.ownerId) !== String(stateEntry.ownerId) && !c.metaPageId && c.metaPageAccessToken) {
+        await hydrateMetaIdentity(c);
+      }
+    }
 
     const conflicts = await BotConfig.find({
       ownerId: { $ne: stateEntry.ownerId },
@@ -669,8 +930,9 @@ router.get('/meta/callback', async (req, res) => {
       (!p.instagramAccountId || !occupiedIgIds.has(String(p.instagramAccountId)));
 
     const freePages = pages.filter(isFree);
-    const currentPageId = String(currentConfig.metaPageId || '');
+    const preferredPageId = String(stateEntry.preferredPageId || '');
     const selectedPage =
+      (preferredPageId && freePages.find((p) => p.pageId === preferredPageId)) ||
       freePages.find((p) => p.pageId === currentPageId) ||
       freePages.find((p) => p.instagramAccountId) ||
       freePages[0];
@@ -686,6 +948,7 @@ router.get('/meta/callback', async (req, res) => {
         },
         { upsert: true, new: true }
       );
+      await syncOtherTenantPages(stateEntry.ownerId, pages);
       return redirectWithError(
         'Todas las Fanpages detectadas ya están vinculadas a otra cuenta de la plataforma. Desconéctalas en la otra cuenta o elige una página libre.'
       );
@@ -702,10 +965,21 @@ router.get('/meta/callback', async (req, res) => {
           metaPageAccessToken: selectedPage.pageAccessToken,
           metaInstagramAccountId: selectedPage.instagramAccountId,
           metaInstagramUsername: selectedPage.instagramUsername,
+          metaPageNeedsReconnect: false,
         },
         $setOnInsert: { ownerId: stateEntry.ownerId },
       },
       { upsert: true, new: true }
+    );
+
+    // Keep the other platform accounts alive: they share the same Facebook
+    // login, so refresh their Page tokens with this authorization.
+    await syncOtherTenantPages(stateEntry.ownerId, pages);
+
+    console.log(
+      `🔗 [Meta OAuth] Cuenta ${stateEntry.ownerId}: Fanpage ${selectedPage.pageName} (${selectedPage.pageId}), IG ${
+        selectedPage.instagramAccountId || '-'
+      }`
     );
 
     if (selectedPage.pageAccessToken) {
@@ -733,7 +1007,27 @@ router.post(
       const { pageId } = req.body;
       const config = await BotConfig.getForUser(req.user.id);
 
-      const chosen = (config.metaAvailablePages || []).find((p) => p.pageId === pageId);
+      let availablePages = config.metaAvailablePages || [];
+      let chosen = availablePages.find((p) => p.pageId === pageId);
+
+      // Refresh Page tokens from Meta so a stale/revoked token is never reused.
+      if (config.metaUserAccessToken) {
+        const freshPages = await fetchGrantedPages(config.metaUserAccessToken);
+        if (Array.isArray(freshPages) && freshPages.length > 0) {
+          availablePages = freshPages;
+          const freshChosen = freshPages.find((p) => p.pageId === pageId);
+          if (freshChosen) {
+            chosen = freshChosen;
+          } else {
+            return res.status(409).json({
+              success: false,
+              error:
+                'Meta ya no tiene acceso a esa Fanpage. Pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios.',
+            });
+          }
+        }
+      }
+
       if (!chosen) {
         return res.status(404).json({
           success: false,
@@ -756,11 +1050,13 @@ router.post(
         { ownerId: req.user.id },
         {
           $set: {
+            metaAvailablePages: availablePages,
             metaPageId: chosen.pageId,
             metaPageName: chosen.pageName,
             metaPageAccessToken: chosen.pageAccessToken,
             metaInstagramAccountId: chosen.instagramAccountId || '',
             metaInstagramUsername: chosen.instagramUsername || '',
+            metaPageNeedsReconnect: false,
           },
         },
         { new: true }
@@ -803,6 +1099,7 @@ router.post('/meta/disconnect', requireAuth, async (req, res, next) => {
           metaInstagramAccountId: '',
           metaInstagramUsername: '',
           metaAvailablePages: [],
+          metaPageNeedsReconnect: false,
         },
       },
       { upsert: true }

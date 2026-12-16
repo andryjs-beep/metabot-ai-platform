@@ -16,6 +16,7 @@ import {
   Sparkles,
   ArrowDown,
   Image as ImageIcon,
+  AlertCircle,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import PlatformBadge from '../components/PlatformBadge.jsx'
@@ -70,15 +71,16 @@ export default function Automations() {
   const [selectedPost, setSelectedPost] = useState(null)
   const [flow, setFlow] = useState(DEFAULT_FLOW)
   const [saved, setSaved] = useState(false)
-  const [localFlows, setLocalFlows] = useState({})
   const [bulkModalOpen, setBulkModalOpen] = useState(false)
   const [bulkSelectedKeys, setBulkSelectedKeys] = useState([])
   const [customAdId, setCustomAdId] = useState('')
   const [customAdPlatform, setCustomAdPlatform] = useState('instagram')
   const [extraAdPosts, setExtraAdPosts] = useState([])
   const [bulkSaving, setBulkSaving] = useState(false)
+  const [bulkError, setBulkError] = useState('')
   const [adsLoading, setAdsLoading] = useState(false)
   const [adsFeedback, setAdsFeedback] = useState('')
+  const [saveError, setSaveError] = useState('')
 
   const { data: postsResponse, isFetching: postsLoading, refetch: refetchPosts } = useQuery({
     queryKey: ['meta-posts', platformFilter],
@@ -108,8 +110,6 @@ export default function Automations() {
 
   const getAutomationForPost = (post) => {
     if (!post) return null
-    const key = `${post.platform}:${post.postId}`
-    if (localFlows[key]) return localFlows[key]
     return automationsList.find(
       (a) => a.platform === post.platform && a.postId === post.postId
     )
@@ -117,6 +117,7 @@ export default function Automations() {
 
   useEffect(() => {
     if (!selectedPost) return
+    setSaveError('')
     const existing = getAutomationForPost(selectedPost)
     if (existing) {
       setFlow({
@@ -165,23 +166,18 @@ export default function Automations() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['automations'] })
+      setSaveError('')
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     },
-    onError: () => {
-      // Optimistic local save when backend/DB is offline
-      const key = `${selectedPost.platform}:${selectedPost.postId}`
-      setLocalFlows((prev) => ({
-        ...prev,
-        [key]: {
-          ...flow,
-          platform: selectedPost.platform,
-          postId: selectedPost.postId,
-          keywords: flow.keywordsText.split(',').map((k) => k.trim()).filter(Boolean),
-        },
-      }))
-      setSaved(true)
-      setTimeout(() => setSaved(false), 3000)
+    onError: (err) => {
+      const apiError =
+        err?.response?.data?.error ||
+        err?.response?.data?.errors?.[0]?.msg ||
+        err?.message ||
+        'No se pudo guardar el flujo.'
+      setSaveError(apiError)
+      setSaved(false)
     },
   })
 
@@ -353,7 +349,10 @@ export default function Automations() {
               </div>
 
               <button
-                onClick={() => saveMutation.mutate()}
+                onClick={() => {
+                  setSaveError('')
+                  saveMutation.mutate()
+                }}
                 disabled={saveMutation.isPending}
                 className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-sm ${
                   saved
@@ -375,6 +374,7 @@ export default function Automations() {
                 onClick={() => {
                   const currentKey = `${selectedPost.platform}:${selectedPost.postId}`
                   setBulkSelectedKeys([currentKey])
+                  setBulkError('')
                   setBulkModalOpen(true)
                 }}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all"
@@ -382,6 +382,13 @@ export default function Automations() {
                 Aplicar a varios posts
               </button>
             </div>
+
+            {saveError && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>{saveError}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               {/* Builder Column */}
@@ -878,6 +885,13 @@ export default function Automations() {
               </div>
             </div>
 
+            {bulkError && (
+              <div className="mx-4 mb-3 flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>{bulkError}</span>
+              </div>
+            )}
+
             <div className="p-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-3">
               <button
                 type="button"
@@ -891,6 +905,7 @@ export default function Automations() {
                 disabled={bulkSaving || bulkSelectedKeys.length === 0}
                 onClick={async () => {
                   setBulkSaving(true)
+                  setBulkError('')
                   try {
                     const allCandidates = [...extraAdPosts, ...livePosts]
                     const targetPosts = bulkSelectedKeys
@@ -901,8 +916,9 @@ export default function Automations() {
                         return {
                           postId: pid,
                           platform: found.platform,
-                          postTitle: found.title || found.caption || `Post ${pid}`,
-                          postImageUrl: found.thumbnail || found.imageUrl || null,
+                          postCaption: found.caption || found.title || `Post ${pid}`,
+                          postThumbnail: found.thumbnail || found.imageUrl || null,
+                          postPermalink: found.permalink || null,
                         }
                       })
                       .filter(Boolean)
@@ -913,7 +929,12 @@ export default function Automations() {
                     setSaved(true)
                     setTimeout(() => setSaved(false), 3000)
                   } catch (err) {
-                    console.error('Error applying bulk flow:', err)
+                    setBulkError(
+                      err?.response?.data?.error ||
+                        err?.response?.data?.errors?.[0]?.msg ||
+                        err?.message ||
+                        'No se pudo aplicar el flujo a las publicaciones.'
+                    )
                   } finally {
                     setBulkSaving(false)
                   }

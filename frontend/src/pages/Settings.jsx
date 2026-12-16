@@ -180,14 +180,16 @@ export default function Settings() {
       setTimeout(() => setSaved(false), 3000)
     },
     onError: (err) => {
-      const apiMsg = err.response?.data?.error
-      if (apiMsg) {
-        setMetaNotice({ type: 'error', text: apiMsg })
-        return
-      }
-      // Optimistically save locally when backend is offline
-      setSaved(true)
-      setTimeout(() => setSaved(false), 3000)
+      const apiMsg =
+        err.response?.data?.error ||
+        err.response?.data?.errors?.[0]?.msg ||
+        err.message
+      setMetaNotice({
+        type: 'error',
+        text:
+          apiMsg ||
+          'No se pudo guardar la configuración. Revisa tu conexión e inténtalo de nuevo.',
+      })
     },
   })
 
@@ -237,7 +239,10 @@ export default function Settings() {
         await api.post('/auth/meta-config', appUpdates)
       }
 
-      const res = await api.get('/auth/meta/login')
+      const res = await api.get('/auth/meta/login', {
+        params:
+          metaConfig?.needsReconnect || metaConfig?.pageAccessError ? { rerequest: 1 } : {},
+      })
       const authUrl = res.data?.data?.authUrl
       if (!authUrl) {
         throw new Error('No se recibió la URL de inicio de sesión de Facebook.')
@@ -791,6 +796,15 @@ export default function Settings() {
               </div>
             </div>
 
+            <div className="flex items-start gap-2 p-3 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-900/50">
+              <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+              <span>
+                <b>Importante al conectar:</b> deja marcadas <b>TODAS las páginas</b> de tus
+                negocios en la ventana de Facebook. Si desmarcas una, Meta le quita el acceso a la
+                otra cuenta de la plataforma. Aquí solo se usará la Fanpage que elijas abajo.
+              </span>
+            </div>
+
             {metaNotice && (
               <div
                 className={`flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium ${
@@ -812,6 +826,16 @@ export default function Settings() {
               <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                 <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
                 <span>{metaConfig.pageConflict}</span>
+              </div>
+            )}
+
+            {(metaConfig?.pageAccessError || metaConfig?.needsReconnect) && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  {metaConfig.pageAccessError ||
+                    'Esta cuenta perdió el acceso a su Fanpage/Instagram. Pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios.'}
+                </span>
               </div>
             )}
 

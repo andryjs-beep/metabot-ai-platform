@@ -26,14 +26,16 @@ const resolveMetaCredentials = async () => {
         config.metaInstagramAccountId ||
         (!hasTenantContext && process.env.META_INSTAGRAM_ACCOUNT_ID) ||
         '',
+      pageId: config.metaPageId || '',
     };
   } catch {
     if (hasTenantContext) {
-      return { pageAccessToken: '', instagramAccountId: '' };
+      return { pageAccessToken: '', instagramAccountId: '', pageId: '' };
     }
     return {
       pageAccessToken: process.env.META_PAGE_ACCESS_TOKEN || '',
       instagramAccountId: process.env.META_INSTAGRAM_ACCOUNT_ID || '',
+      pageId: process.env.META_PAGE_ID || '',
     };
   }
 };
@@ -41,7 +43,7 @@ const resolveMetaCredentials = async () => {
 const getToken = async (override = null) => {
   const token = override || (await resolveMetaCredentials()).pageAccessToken;
   if (!token) {
-    throw new Error('META_PAGE_ACCESS_TOKEN is not configured.');
+    throw new Error('Conecta tu Fanpage en Settings para continuar.');
   }
   return token;
 };
@@ -49,7 +51,7 @@ const getToken = async (override = null) => {
 const getIgAccountId = async () => {
   const { instagramAccountId } = await resolveMetaCredentials();
   if (!instagramAccountId) {
-    throw new Error('META_INSTAGRAM_ACCOUNT_ID is not configured.');
+    throw new Error('Conecta tu Instagram profesional en Settings para continuar.');
   }
   return instagramAccountId;
 };
@@ -255,7 +257,11 @@ export const getInstagramPosts = async (limit = 20) => {
  * @param {number} limit
  */
 export const getFacebookPosts = async (limit = 20) => {
-  const data = await graphGet('me/posts', {
+  const { pageId } = await resolveMetaCredentials();
+  // Prefer the explicit Page endpoint: "me/posts" only works when "me" is the
+  // Page, which is not the case if a user token was stored by mistake.
+  const endpoint = pageId ? `${pageId}/posts` : 'me/posts';
+  const data = await graphGet(endpoint, {
     fields: 'id,message,full_picture,permalink_url,created_time',
     limit: String(limit),
   });
