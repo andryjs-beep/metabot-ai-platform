@@ -5,22 +5,32 @@
  */
 
 import BotConfig from '../models/BotConfig.js';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 
 const GRAPH_API_VERSION = 'v21.0';
 const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
 /**
- * Resolves Meta credentials from DB (connected via OAuth/Settings) first,
- * falling back to environment variables.
+ * Resolves Meta credentials from DB (connected via OAuth/Settings) first.
+ * Environment variables are only used as a legacy fallback when there is no
+ * tenant context, so one account can never inherit another account's page.
  */
 const resolveMetaCredentials = async () => {
+  const hasTenantContext = Boolean(getTenantOwnerId());
   try {
     const config = await BotConfig.getSingleton();
     return {
-      pageAccessToken: config.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || '',
-      instagramAccountId: config.metaInstagramAccountId || process.env.META_INSTAGRAM_ACCOUNT_ID || '',
+      pageAccessToken:
+        config.metaPageAccessToken || (!hasTenantContext && process.env.META_PAGE_ACCESS_TOKEN) || '',
+      instagramAccountId:
+        config.metaInstagramAccountId ||
+        (!hasTenantContext && process.env.META_INSTAGRAM_ACCOUNT_ID) ||
+        '',
     };
   } catch {
+    if (hasTenantContext) {
+      return { pageAccessToken: '', instagramAccountId: '' };
+    }
     return {
       pageAccessToken: process.env.META_PAGE_ACCESS_TOKEN || '',
       instagramAccountId: process.env.META_INSTAGRAM_ACCOUNT_ID || '',

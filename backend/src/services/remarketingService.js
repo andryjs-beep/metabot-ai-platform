@@ -104,7 +104,7 @@ export async function processRemarketingAndWindow() {
         if (!lastMsg || lastMsg.role !== 'assistant') continue;
 
         try {
-          await runWithTenant(config.ownerId, async () => {
+          await runWithTenant({ ownerId: config.ownerId, config }, async () => {
             if (conv.platform === 'instagram') {
               await sendInstagramDM(conv.userId, config.remarketingMessage);
             } else if (conv.platform === 'facebook') {

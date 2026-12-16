@@ -17,6 +17,7 @@ import {
   Instagram,
 } from 'lucide-react'
 import { api } from '../api/client.js'
+import { useAuth } from '../context/AuthContext.jsx'
 import ToggleSwitch from '../components/ToggleSwitch.jsx'
 
 const DEMO_CONFIG = {
@@ -81,6 +82,7 @@ function Field({ label, hint, children }) {
 
 export default function Settings() {
   const queryClient = useQueryClient()
+  const { user } = useAuth()
   const [saved, setSaved] = useState(false)
   const [form, setForm] = useState(DEMO_CONFIG)
   const [copied, setCopied] = useState(false)
@@ -177,7 +179,12 @@ export default function Settings() {
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     },
-    onError: () => {
+    onError: (err) => {
+      const apiMsg = err.response?.data?.error
+      if (apiMsg) {
+        setMetaNotice({ type: 'error', text: apiMsg })
+        return
+      }
       // Optimistically save locally when backend is offline
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
@@ -284,7 +291,14 @@ export default function Settings() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Settings</h1>
-          <p className="text-gray-500 dark:text-gray-400 mt-1">Configure your MetaBot AI platform</p>
+          <p className="text-gray-500 dark:text-gray-400 mt-1">
+            Configure your MetaBot AI platform
+            {user?.email && (
+              <span className="ml-2 text-xs font-medium text-purple-600 dark:text-purple-400">
+                · Cuenta: {user.email}
+              </span>
+            )}
+          </p>
         </div>
         <button
           onClick={handleSave}
@@ -794,6 +808,13 @@ export default function Settings() {
               </div>
             )}
 
+            {metaConfig?.pageConflict && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>{metaConfig.pageConflict}</span>
+              </div>
+            )}
+
             {(metaConfig?.page?.name || metaConfig?.instagramAccountId?.value) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className="p-3 rounded-xl bg-white/80 dark:bg-gray-900/70 border border-blue-100 dark:border-blue-900/50">
@@ -820,7 +841,7 @@ export default function Settings() {
             {metaConfig?.availablePages?.length > 1 && (
               <Field
                 label="Cambiar Fanpage activa"
-                hint="Se encontraron varias Fanpages en tu cuenta. Elige con cuál responder."
+                hint="Se encontraron varias Fanpages en tu cuenta. Elige con cuál responder. Cada Fanpage/Instagram solo puede estar vinculada a una cuenta de la plataforma."
               >
                 <select
                   value={metaConfig?.page?.id || ''}

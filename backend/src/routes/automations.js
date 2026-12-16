@@ -77,13 +77,43 @@ router.get('/', async (req, res, next) => {
 router.get('/ads', async (req, res) => {
   try {
     const config = await BotConfig.getSingleton();
-    const token = config?.metaUserAccessToken || process.env.META_USER_ACCESS_TOKEN;
+    const token = config?.metaUserAccessToken;
 
     if (!token) {
       return res.status(400).json({
         success: false,
         error: 'Reconecta tu cuenta de Meta en Settings una vez para guardar el token de usuario con permiso ads_read.',
       });
+    }
+
+    const pageId = String(config?.metaPageId || '');
+    const igAccountId = String(config?.metaInstagramAccountId || '');
+
+    if (!pageId && !igAccountId) {
+      return res.status(400).json({
+        success: false,
+        error:
+          'Conecta primero tu Fanpage e Instagram en Settings para importar solo los anuncios de este negocio.',
+      });
+    }
+
+    // IG media IDs that belong to the connected Instagram account. Used to
+    // include Instagram ads while excluding ads from other businesses.
+    const igMediaIds = new Set();
+    if (igAccountId) {
+      try {
+        const mediaRes = await fetch(
+          `https://graph.facebook.com/v21.0/${igAccountId}/media?fields=id&limit=100&access_token=${encodeURIComponent(
+            token
+          )}`
+        );
+        const mediaData = await mediaRes.json();
+        if (mediaRes.ok && Array.isArray(mediaData?.data)) {
+          for (const media of mediaData.data) igMediaIds.add(String(media.id));
+        }
+      } catch {
+        // Non-critical: Facebook-page ads will still be filtered by pageId
+      }
     }
 
     const accountsRes = await fetch(
@@ -101,6 +131,7 @@ router.get('/ads', async (req, res) => {
 
     const adAccounts = Array.isArray(accountsData?.data) ? accountsData.data : [];
     const activeAds = [];
+    const seen = new Set();
 
     for (const acc of adAccounts.slice(0, 5)) {
       const adsUrl = `https://graph.facebook.com/v21.0/${acc.id}/ads?effective_status=${encodeURIComponent(
@@ -113,28 +144,31 @@ router.get('/ads', async (req, res) => {
       if (!adsRes.ok || !Array.isArray(adsData?.data)) continue;
 
       for (const ad of adsData.data) {
-        const igId = ad.creative?.effective_instagram_media_id;
-        const fbId = ad.creative?.effective_object_story_id;
+        const igMediaId = String(ad.creative?.effective_instagram_media_id || '');
+        const storyId = String(ad.creative?.effective_object_story_id || '');
         const thumbnail = ad.creative?.thumbnail_url || null;
 
-        if (igId) {
+        const belongsToPage = Boolean(pageId) && storyId.startsWith(`${pageId}_`);
+        const belongsToIg = Boolean(igAccountId) && igMediaIds.has(igMediaId);
+
+        // Skip ads that belong to a different business/page.
+        if (!belongsToPage && !belongsToIg) continue;
+
+        const push = (postId, platform) => {
+          const key = `${platform}:${postId}`;
+          if (seen.has(key)) return;
+          seen.add(key);
           activeAds.push({
-            postId: String(igId),
-            platform: 'instagram',
-            title: `[Anuncio] ${ad.name || igId}`,
+            postId,
+            platform,
+            title: `[Anuncio] ${ad.name || postId}`,
             thumbnail,
             adId: ad.id,
           });
-        }
-        if (fbId) {
-          activeAds.push({
-            postId: String(fbId),
-            platform: 'facebook',
-            title: `[Anuncio] ${ad.name || fbId}`,
-            thumbnail,
-            adId: ad.id,
-          });
-        }
+        };
+
+        if (belongsToPage) push(storyId, 'facebook');
+        if (belongsToIg) push(igMediaId, 'instagram');
       }
     }
 

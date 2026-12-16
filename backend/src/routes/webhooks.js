@@ -68,20 +68,30 @@ router.post('/', (req, res) => {
 
 const resolveTenantForEntry = async (_platform, entryId) => {
   const idStr = entryId ? String(entryId) : '';
-  let config = idStr
-    ? await BotConfig.findOne({
+  const configs = idStr
+    ? await BotConfig.find({
         $or: [{ metaInstagramAccountId: idStr }, { metaPageId: idStr }],
-      })
-    : null;
+      }).lean()
+    : [];
 
-  if (!config) {
-    // Fallback only if a single tenant exists (legacy single-tenant setup)
-    const count = await BotConfig.countDocuments();
-    if (count === 1) {
-      config = await BotConfig.findOne({});
-    }
+  if (configs.length > 1) {
+    // Never route to a random tenant: that would answer with the wrong
+    // business/page. This only happens if the same page/IG was linked twice.
+    console.error(
+      `⚠️ [Webhook] La Fanpage/IG ${idStr} está vinculada a ${configs.length} cuentas de la plataforma (${configs
+        .map((c) => c.ownerId)
+        .join(', ')}). Evento omitido para evitar respuestas cruzadas.`
+    );
+    return null;
   }
-  return config;
+  if (configs.length === 1) return configs[0];
+
+  // Fallback only if a single tenant exists (legacy single-tenant setup)
+  const count = await BotConfig.countDocuments();
+  if (count === 1) {
+    return BotConfig.findOne({}).lean();
+  }
+  return null;
 };
 
 // In-memory deduplication for webhook event IDs (prevents duplicate processing on Meta retries)

@@ -174,16 +174,23 @@ botConfigSchema.statics.getForUser = async function (ownerId) {
 };
 
 /**
- * Context-aware helper: resolves the active tenant's BotConfig when inside a request/webhook,
- * or falls back to the first config if called outside a tenant scope.
+ * Context-aware helper: resolves the active tenant's BotConfig when inside a request/webhook.
+ * Outside a tenant scope it only works in a legacy single-tenant setup; with multiple
+ * accounts it throws instead of silently returning an arbitrary tenant's config.
  */
 botConfigSchema.statics.getSingleton = async function () {
   const ownerId = getTenantOwnerId();
   if (ownerId) {
     return this.getForUser(ownerId);
   }
-  const existing = await this.findOne({});
-  return existing || new this({});
+
+  const count = await this.countDocuments();
+  if (count === 0) return new this({});
+  if (count === 1) return this.findOne({});
+
+  throw new Error(
+    'BotConfig.getSingleton() fue llamado sin contexto de tenant y existen varias cuentas. Usa BotConfig.getForUser(ownerId).'
+  );
 };
 
 const BotConfig = mongoose.model('BotConfig', botConfigSchema);

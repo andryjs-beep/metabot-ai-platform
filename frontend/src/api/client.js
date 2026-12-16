@@ -6,6 +6,43 @@ const baseURL = import.meta.env.VITE_API_URL
 
 export const TOKEN_STORAGE_KEY = 'metabot_token'
 
+// Session token is stored per browser tab (sessionStorage). This lets you open
+// two different platform accounts in two tabs without one overwriting the other.
+// The old shared localStorage token is migrated once and then removed.
+export const authStorage = {
+  get: () => {
+    try {
+      const sessionToken = sessionStorage.getItem(TOKEN_STORAGE_KEY)
+      if (sessionToken) return sessionToken
+      const legacyToken = localStorage.getItem(TOKEN_STORAGE_KEY)
+      if (legacyToken) {
+        sessionStorage.setItem(TOKEN_STORAGE_KEY, legacyToken)
+        localStorage.removeItem(TOKEN_STORAGE_KEY)
+        return legacyToken
+      }
+      return null
+    } catch {
+      return null
+    }
+  },
+  set: (token) => {
+    try {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token)
+      localStorage.removeItem(TOKEN_STORAGE_KEY)
+    } catch {
+      // ignore storage errors (private mode / disabled storage)
+    }
+  },
+  clear: () => {
+    try {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY)
+      localStorage.removeItem(TOKEN_STORAGE_KEY)
+    } catch {
+      // ignore storage errors
+    }
+  },
+}
+
 export const api = axios.create({
   baseURL,
   headers: {
@@ -16,7 +53,7 @@ export const api = axios.create({
 // Attach JWT Bearer token to every request
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY)
+    const token = authStorage.get()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -35,7 +72,7 @@ api.interceptors.response.use(
       !url.includes('/auth/login') &&
       !url.includes('/auth/register')
     ) {
-      localStorage.removeItem(TOKEN_STORAGE_KEY)
+      authStorage.clear()
       window.dispatchEvent(new Event('metabot:unauthorized'))
     }
     const message =

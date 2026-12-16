@@ -712,7 +712,7 @@ export default function Automations() {
                         const res = await api.get('/automations/ads')
                         const imported = Array.isArray(res.data?.data) ? res.data.data : []
                         if (imported.length === 0) {
-                          setAdsFeedback('No se encontraron anuncios activos en tus cuentas publicitarias.')
+                          setAdsFeedback('No se encontraron anuncios activos para la Fanpage/Instagram conectada en esta cuenta.')
                         } else {
                           setExtraAdPosts((prev) => {
                             const existingKeys = new Set(prev.map((x) => `${x.platform}:${x.postId || x.id}`))
@@ -735,6 +735,9 @@ export default function Automations() {
                     Importar Anuncios Activos
                   </button>
                 </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  Solo se muestran anuncios de la Fanpage/Instagram conectada en esta cuenta.
+                </p>
                 {adsFeedback && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
                     {adsFeedback}

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, TOKEN_STORAGE_KEY } from '../api/client.js'
+import { api, authStorage } from '../api/client.js'
 
 const AuthContext = createContext(null)
 
@@ -10,13 +10,13 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY)
+    authStorage.clear()
     setUser(null)
     queryClient.clear()
   }, [queryClient])
 
   useEffect(() => {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY)
+    const token = authStorage.get()
     if (!token) {
       setLoading(false)
       return
@@ -28,7 +28,7 @@ export function AuthProvider({ children }) {
         setUser(res.data?.data?.user || null)
       })
       .catch(() => {
-        localStorage.removeItem(TOKEN_STORAGE_KEY)
+        authStorage.clear()
         setUser(null)
       })
       .finally(() => setLoading(false))
@@ -43,7 +43,7 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password })
     const { token, user: loggedUser } = res.data.data
-    localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    authStorage.set(token)
     queryClient.clear()
     setUser(loggedUser)
     return loggedUser
@@ -52,7 +52,7 @@ export function AuthProvider({ children }) {
   const register = async (name, email, password) => {
     const res = await api.post('/auth/register', { name, email, password })
     const { token, user: newUser } = res.data.data
-    localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    authStorage.set(token)
     queryClient.clear()
     setUser(newUser)
     return newUser

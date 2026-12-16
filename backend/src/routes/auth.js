@@ -72,6 +72,35 @@ const sanitizePagesForClient = (pages = []) =>
     instagramUsername: p.instagramUsername || '',
   }));
 
+/**
+ * Finds another platform account that already owns the same Fanpage or Instagram.
+ * A Meta page/IG can only be linked to one account of the platform at a time;
+ * otherwise webhooks and ads get mixed between businesses.
+ */
+const findPageConflict = async (ownerId, { pageId, instagramAccountId } = {}) => {
+  const or = [];
+  if (pageId) or.push({ metaPageId: String(pageId) });
+  if (instagramAccountId) or.push({ metaInstagramAccountId: String(instagramAccountId) });
+  if (or.length === 0) return null;
+
+  return BotConfig.findOne({
+    ownerId: { $ne: ownerId },
+    $or: or,
+  })
+    .select('ownerId metaPageId metaPageName metaInstagramAccountId metaInstagramUsername')
+    .lean();
+};
+
+const describePageConflict = (conflict) => {
+  const page = conflict?.metaPageName || conflict?.metaPageId || 'otra cuenta';
+  const ig = conflict?.metaInstagramUsername
+    ? `@${conflict.metaInstagramUsername}`
+    : conflict?.metaInstagramAccountId || '';
+  return `Esta Fanpage/Instagram ya está vinculada a otra cuenta de la plataforma (${page}${
+    ig ? ` / ${ig}` : ''
+  }). Cada Fanpage e Instagram solo puede usarse en una cuenta. Desconéctala allí o elige otro activo.`;
+};
+
 const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = '') => {
   try {
     const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
@@ -225,31 +254,44 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
   try {
     const config = await BotConfig.getForUser(req.user.id);
 
-    const pageAccessToken = config.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN;
+    // Page/IG status must reflect this account's own connection. Environment
+    // credentials are only shown for a legacy single-tenant install, never when
+    // multiple platform accounts exist (otherwise a second account appears connected).
+    const tenantCount = await BotConfig.countDocuments();
+    const useEnvFallback = tenantCount <= 1;
+    const pageAccessToken =
+      config.metaPageAccessToken || (useEnvFallback ? process.env.META_PAGE_ACCESS_TOKEN : '');
     const instagramAccountId =
-      config.metaInstagramAccountId || process.env.META_INSTAGRAM_ACCOUNT_ID;
+      config.metaInstagramAccountId ||
+      (useEnvFallback ? process.env.META_INSTAGRAM_ACCOUNT_ID : '');
     const appId = config.metaAppId || process.env.META_APP_ID;
     const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
     const verifyToken = config.metaVerifyToken || process.env.META_VERIFY_TOKEN;
+
+    const conflict = await findPageConflict(req.user.id, {
+      pageId: config.metaPageId,
+      instagramAccountId: config.metaInstagramAccountId,
+    });
 
     res.json({
       success: true,
       data: {
         pageAccessToken: {
           configured: Boolean(pageAccessToken),
-          source: config.metaPageAccessToken ? 'db' : 'env',
+          source: config.metaPageAccessToken ? 'db' : pageAccessToken ? 'env' : null,
         },
         instagramAccountId: {
           configured: Boolean(instagramAccountId),
           value: instagramAccountId || null,
           username: config.metaInstagramUsername || null,
-          source: config.metaInstagramAccountId ? 'db' : 'env',
+          source: config.metaInstagramAccountId ? 'db' : instagramAccountId ? 'env' : null,
         },
         page: {
           configured: Boolean(config.metaPageId || pageAccessToken),
           id: config.metaPageId || null,
           name: config.metaPageName || null,
         },
+        pageConflict: conflict ? describePageConflict(conflict) : null,
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
           configured: Boolean(appId),
@@ -297,6 +339,22 @@ router.post(
   async (req, res, next) => {
     try {
       const { pageAccessToken, instagramAccountId, appId, appSecret, verifyToken } = req.body;
+
+      if (instagramAccountId !== undefined && String(instagramAccountId).trim()) {
+        const current = await BotConfig.getForUser(req.user.id);
+        const nextIgId = String(instagramAccountId).trim();
+        if (nextIgId !== String(current.metaInstagramAccountId || '')) {
+          const conflict = await findPageConflict(req.user.id, {
+            instagramAccountId: nextIgId,
+          });
+          if (conflict) {
+            return res.status(409).json({
+              success: false,
+              error: describePageConflict(conflict),
+            });
+          }
+        }
+      }
 
       const updates = {};
       if (pageAccessToken !== undefined) updates.metaPageAccessToken = pageAccessToken;
@@ -580,8 +638,58 @@ router.get('/meta/callback', async (req, res) => {
       );
     }
 
-    // Prefer a page that already has an Instagram Business account linked
-    const selectedPage = pages.find((p) => p.instagramAccountId) || pages[0];
+    // 4. Link the page/IG to this platform account only if it is not already
+    //    linked to another account. All businesses can share the same Facebook
+    //    login, but each Fanpage/Instagram must belong to a single account.
+    const currentConfig = await BotConfig.getForUser(stateEntry.ownerId);
+
+    const conflicts = await BotConfig.find({
+      ownerId: { $ne: stateEntry.ownerId },
+      $or: [
+        { metaPageId: { $in: pages.map((p) => p.pageId) } },
+        {
+          metaInstagramAccountId: {
+            $in: pages.map((p) => p.instagramAccountId).filter(Boolean),
+          },
+        },
+      ],
+    })
+      .select('metaPageId metaInstagramAccountId metaPageName metaInstagramUsername')
+      .lean();
+
+    const occupiedPageIds = new Set(
+      conflicts.map((c) => String(c.metaPageId || '')).filter(Boolean)
+    );
+    const occupiedIgIds = new Set(
+      conflicts.map((c) => String(c.metaInstagramAccountId || '')).filter(Boolean)
+    );
+
+    const isFree = (p) =>
+      !occupiedPageIds.has(String(p.pageId)) &&
+      (!p.instagramAccountId || !occupiedIgIds.has(String(p.instagramAccountId)));
+
+    const freePages = pages.filter(isFree);
+    const currentPageId = String(currentConfig.metaPageId || '');
+    const selectedPage =
+      freePages.find((p) => p.pageId === currentPageId) ||
+      freePages.find((p) => p.instagramAccountId) ||
+      freePages[0];
+
+    if (!selectedPage) {
+      // Keep the existing connection untouched; only refresh the user token and
+      // the detected page list so the user can free a page in the other account.
+      await BotConfig.findOneAndUpdate(
+        { ownerId: stateEntry.ownerId },
+        {
+          $set: { metaAvailablePages: pages, metaUserAccessToken: userAccessToken },
+          $setOnInsert: { ownerId: stateEntry.ownerId },
+        },
+        { upsert: true, new: true }
+      );
+      return redirectWithError(
+        'Todas las Fanpages detectadas ya están vinculadas a otra cuenta de la plataforma. Desconéctalas en la otra cuenta o elige una página libre.'
+      );
+    }
 
     await BotConfig.findOneAndUpdate(
       { ownerId: stateEntry.ownerId },
@@ -630,6 +738,17 @@ router.post(
         return res.status(404).json({
           success: false,
           error: 'No se encontró esa Fanpage. Vuelve a conectar con Facebook.',
+        });
+      }
+
+      const conflict = await findPageConflict(req.user.id, {
+        pageId: chosen.pageId,
+        instagramAccountId: chosen.instagramAccountId,
+      });
+      if (conflict) {
+        return res.status(409).json({
+          success: false,
+          error: describePageConflict(conflict),
         });
       }
 
