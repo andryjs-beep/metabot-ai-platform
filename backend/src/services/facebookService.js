@@ -10,6 +10,7 @@ import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
 import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
 import { recordCommentOutcome } from '../utils/commentDiagnostics.js';
+import { recordDmOutcome } from '../utils/dmDiagnostics.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -258,8 +259,12 @@ const parseMetaTimestamp = (ts) => {
 };
 
 export const handleIncomingDM = async (webhookData) => {
+  let config = null;
+  let senderId = '';
+  let stage = 'validar evento';
+
   try {
-    const senderId = webhookData.sender?.id;
+    senderId = webhookData.sender?.id;
     const msgText = webhookData.message?.text || '';
     const timestamp = parseMetaTimestamp(webhookData.timestamp);
     const mediaUrl =
@@ -268,10 +273,13 @@ export const handleIncomingDM = async (webhookData) => {
     if (!senderId) return;
 
     const ownerId = getTenantOwnerId();
-    const config = ownerId
-      ? await BotConfig.getForUser(ownerId)
-      : await BotConfig.getSingleton();
-    // Don't reply to our own outgoing messages (prevents infinite echo loops)
+    if (!ownerId) throw new Error('El webhook no tiene un tenant resuelto.');
+    stage = 'cargar configuración del negocio';
+    config = await BotConfig.getForUser(ownerId);
+    if (!config || String(config.ownerId) !== String(ownerId)) {
+      throw new Error('No se encontró el BotConfig del tenant que recibió el DM.');
+    }
+    // Don't reply to our own outgoing messages (prevents infinite echo loops).
     if (
       senderId === config.metaPageId ||
       senderId === config.metaInstagramAccountId
@@ -279,7 +287,8 @@ export const handleIncomingDM = async (webhookData) => {
       return;
     }
 
-    // Handle button taps delivered as text/quick_reply instead of postback
+    // Handle button taps delivered as text/quick_reply instead of postback.
+    stage = 'reconocer clic del flujo';
     const handledButton = await tryHandleButtonClickMessage(
       'facebook',
       senderId,
@@ -289,12 +298,14 @@ export const handleIncomingDM = async (webhookData) => {
     if (handledButton) return;
 
     // Fetch user profile (best-effort)
+    stage = 'obtener perfil del cliente';
     const userInfo = await getUserInfo(senderId, 'facebook');
     const userName = userInfo?.name || 'Facebook User';
     const userProfilePic = userInfo?.profile_pic || null;
 
     // Find or create conversation. If a legacy single-tenant unique index
     // rejects the insert, drop it and retry once.
+    stage = 'guardar mensaje entrante';
     const conversation = await retryAfterLegacyIndexRepair('FB DM', () =>
       Conversation.findOneAndUpdate(
         { ownerId, platform: 'facebook', userId: senderId },
@@ -326,16 +337,18 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp,
     });
     await conversation.save();
+    await recordDmOutcome(config, 'facebook', 'stored', 'El DM entrante se guardó en Messages.');
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
-      console.warn(
-        `⏭️ [FB DM] Sin respuesta para ${config.businessName || config.ownerId} (${senderId}): ${
-          !config.autoReplyDMs ? 'Auto-reply de DMs desactivado' : 'Conversación pausada por IA'
-        }`
-      );
+      const note = !config.autoReplyDMs
+        ? 'El DM se guardó, pero la respuesta automática está desactivada en Settings.'
+        : 'El DM se guardó, pero la IA está pausada para esta conversación.';
+      await recordDmOutcome(config, 'facebook', 'stored_no_reply', note);
+      console.warn(`⏭️ [FB DM] ${note} (${senderId})`);
       return;
     }
 
+    stage = 'generar respuesta de IA';
     const historyForAI = conversation.messages
       .slice(-11, -1)
       .map((m) => ({ role: m.role, content: m.content }));
@@ -350,8 +363,10 @@ export const handleIncomingDM = async (webhookData) => {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
+    stage = 'enviar respuesta por Facebook';
     await sendFacebookDM(senderId, replyText);
 
+    stage = 'guardar respuesta en Messages';
     conversation.messages.push({
       role: 'assistant',
       content: replyText,
@@ -363,8 +378,10 @@ export const handleIncomingDM = async (webhookData) => {
     conversation.remarketingSent = false;
     await conversation.save();
 
+    await recordDmOutcome(config, 'facebook', 'replied', 'DM guardado y respondido por Facebook.');
     console.log(`✅ [FB DM] Replied to user ${senderId}`);
   } catch (error) {
-    console.error('❌ [FB DM] Error handling DM:', error.message);
+    await recordDmOutcome(config, 'facebook', 'error', `${stage}: ${error.message}`);
+    console.error(`❌ [FB DM] Error handling DM from ${senderId || 'unknown'} at ${stage}:`, error.message);
   }
 };

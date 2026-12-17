@@ -10,6 +10,7 @@ import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
 import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
 import { recordCommentOutcome } from '../utils/commentDiagnostics.js';
+import { recordDmOutcome } from '../utils/dmDiagnostics.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -269,9 +270,12 @@ const parseMetaTimestamp = (ts) => {
 };
 
 export const handleIncomingDM = async (webhookData) => {
+  let config = null;
+  let senderId = '';
+  let stage = 'validar evento';
+
   try {
-    const senderId = webhookData.sender?.id;
-    const recipientId = webhookData.recipient?.id;
+    senderId = webhookData.sender?.id;
     const msgText = webhookData.message?.text || '';
     const timestamp = parseMetaTimestamp(webhookData.timestamp);
     const mediaUrl =
@@ -280,10 +284,13 @@ export const handleIncomingDM = async (webhookData) => {
     if (!senderId) return;
 
     const ownerId = getTenantOwnerId();
-    const config = ownerId
-      ? await BotConfig.getForUser(ownerId)
-      : await BotConfig.getSingleton();
-    // Don't reply to our own outgoing messages (prevents infinite echo loops)
+    if (!ownerId) throw new Error('El webhook no tiene un tenant resuelto.');
+    stage = 'cargar configuración del negocio';
+    config = await BotConfig.getForUser(ownerId);
+    if (!config || String(config.ownerId) !== String(ownerId)) {
+      throw new Error('No se encontró el BotConfig del tenant que recibió el DM.');
+    }
+    // Don't reply to our own outgoing messages (prevents infinite echo loops).
     if (
       senderId === config.metaInstagramAccountId ||
       senderId === config.metaPageId ||
@@ -292,7 +299,8 @@ export const handleIncomingDM = async (webhookData) => {
       return;
     }
 
-    // Handle button taps that Instagram delivers as text/quick_reply instead of postback
+    // Handle button taps that Instagram delivers as text/quick_reply instead of postback.
+    stage = 'reconocer clic del flujo';
     const handledButton = await tryHandleButtonClickMessage(
       'instagram',
       senderId,
@@ -302,6 +310,7 @@ export const handleIncomingDM = async (webhookData) => {
     if (handledButton) return;
 
     // Try to fetch user info (non-critical)
+    stage = 'obtener perfil del cliente';
     const userInfo = await getUserInfo(senderId, 'instagram');
     const userName = userInfo?.username
       ? `@${userInfo.username}`
@@ -310,6 +319,7 @@ export const handleIncomingDM = async (webhookData) => {
 
     // Find or create a conversation thread for this user. If a legacy
     // single-tenant unique index rejects the insert, drop it and retry once.
+    stage = 'guardar mensaje entrante';
     const conversation = await retryAfterLegacyIndexRepair('IG DM', () =>
       Conversation.findOneAndUpdate(
         { ownerId, platform: 'instagram', userId: senderId },
@@ -341,17 +351,19 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp,
     });
     await conversation.save();
+    await recordDmOutcome(config, 'instagram', 'stored', 'El DM entrante se guardó en Messages.');
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
-      console.warn(
-        `⏭️ [IG DM] Sin respuesta para ${config.businessName || config.ownerId} (${senderId}): ${
-          !config.autoReplyDMs ? 'Auto-reply de DMs desactivado' : 'Conversación pausada por IA'
-        }`
-      );
+      const note = !config.autoReplyDMs
+        ? 'El DM se guardó, pero la respuesta automática está desactivada en Settings.'
+        : 'El DM se guardó, pero la IA está pausada para esta conversación.';
+      await recordDmOutcome(config, 'instagram', 'stored_no_reply', note);
+      console.warn(`⏭️ [IG DM] ${note} (${senderId})`);
       return;
     }
 
     // Build history (last 10 turns to stay within context window)
+    stage = 'generar respuesta de IA';
     const historyForAI = conversation.messages
       .slice(-11, -1) // exclude the message we just pushed
       .map((m) => ({ role: m.role, content: m.content }));
@@ -367,9 +379,11 @@ export const handleIncomingDM = async (webhookData) => {
     }
 
     // Send reply to Instagram
+    stage = 'enviar respuesta por Instagram';
     await sendInstagramDM(senderId, replyText);
 
     // Persist AI reply in conversation history
+    stage = 'guardar respuesta en Messages';
     conversation.messages.push({
       role: 'assistant',
       content: replyText,
@@ -381,8 +395,10 @@ export const handleIncomingDM = async (webhookData) => {
     conversation.remarketingSent = false;
     await conversation.save();
 
+    await recordDmOutcome(config, 'instagram', 'replied', 'DM guardado y respondido por Instagram.');
     console.log(`✅ [IG DM] Replied to user ${senderId}`);
   } catch (error) {
-    console.error('❌ [IG DM] Error handling DM:', error.message);
+    await recordDmOutcome(config, 'instagram', 'error', `${stage}: ${error.message}`);
+    console.error(`❌ [IG DM] Error handling DM from ${senderId || 'unknown'} at ${stage}:`, error.message);
   }
 };

@@ -159,6 +159,12 @@ const botConfigSchema = new mongoose.Schema(
     metaLastButtonTitle: { type: String, default: '' },
     metaLastButtonOutcome: { type: String, default: '' },
     metaLastButtonNote: { type: String, default: '' },
+    // Last inbound DM processing result, to distinguish a webhook delivery
+    // issue from a conversation persistence or AI response failure.
+    metaLastDmAt: { type: Date, default: null },
+    metaLastDmPlatform: { type: String, default: '' },
+    metaLastDmOutcome: { type: String, default: '' },
+    metaLastDmNote: { type: String, default: '' },
     metaAppId: { type: String, default: '' },
     metaAppSecret: { type: String, default: '' },
     metaVerifyToken: { type: String, default: '' },

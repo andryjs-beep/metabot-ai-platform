@@ -118,6 +118,7 @@ export default function Messages() {
   const [crmFilter, setCrmFilter] = useState('all')
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [inputText, setInputText] = useState('')
+  const [messageError, setMessageError] = useState('')
   const [suggesting, setSuggesting] = useState(false)
   const [sending, setSending] = useState(false)
   const [showCatalog, setShowCatalog] = useState(false)
@@ -188,6 +189,9 @@ export default function Messages() {
     queryKey: ['conversation', activeId],
     queryFn: () => api.get(`/messages/conversations/${activeId}`).then((r) => r.data?.data ?? r.data),
     enabled: Boolean(activeId && !['1', '2', '3', '4'].includes(activeId)),
+    // The conversation list refresh alone does not refresh its selected thread.
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   })
 
   const rawMessages = localMessages[activeId] || activeConversation?.messages || selected?.messages || []
@@ -214,26 +218,50 @@ export default function Messages() {
     }
   }
 
+  const clearLocalMessagesFor = (conversationId) => {
+    setLocalMessages((prev) => {
+      if (!prev[conversationId]) return prev
+      const next = { ...prev }
+      delete next[conversationId]
+      return next
+    })
+  }
+
+  const refreshConversation = async (conversationId) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
+      queryClient.invalidateQueries({ queryKey: ['conversations'] }),
+    ])
+  }
+
   const handleSend = async () => {
     if (!inputText.trim()) return
-    const newMsg = { id: `m${Date.now()}`, from: 'bot', text: inputText, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    const text = inputText.trim()
+    const newMsg = { id: `m${Date.now()}`, role: 'assistant', content: text, timestamp: new Date() }
+    setMessageError('')
     setLocalMessages((prev) => ({
       ...prev,
       [activeId]: [...(prev[activeId] || activeConversation?.messages || selected?.messages || []), newMsg],
     }))
-    const text = inputText
     setInputText('')
     setSending(true)
     try {
       await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
-    } catch { /* optimistic already applied */ } finally {
+      clearLocalMessagesFor(activeId)
+      await refreshConversation(activeId)
+    } catch (error) {
+      clearLocalMessagesFor(activeId)
+      setMessageError(error?.response?.data?.error || 'No se pudo enviar el mensaje. Intenta de nuevo.')
+      await refreshConversation(activeId)
+    } finally {
       setSending(false)
     }
   }
 
   const handleSendProduct = async (product) => {
     const text = `📦 ${product.name} - $${Number(product.price || 0).toLocaleString()} ${product.currency || 'USD'}${product.link ? `\n🔗 ${product.link}` : ''}`
-    const newMsg = { id: `m${Date.now()}`, from: 'bot', text, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+    const newMsg = { id: `m${Date.now()}`, role: 'assistant', content: text, timestamp: new Date() }
+    setMessageError('')
     setLocalMessages((prev) => ({
       ...prev,
       [activeId]: [...(prev[activeId] || activeConversation?.messages || selected?.messages || []), newMsg],
@@ -241,14 +269,24 @@ export default function Messages() {
     setShowCatalog(false)
     try {
       await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
-    } catch { /* optimistic */ }
+      clearLocalMessagesFor(activeId)
+      await refreshConversation(activeId)
+    } catch (error) {
+      clearLocalMessagesFor(activeId)
+      setMessageError(error?.response?.data?.error || 'No se pudo enviar el producto. Intenta de nuevo.')
+      await refreshConversation(activeId)
+    }
   }
 
   const handleSendFullCatalog = async () => {
     setShowCatalog(false)
+    setMessageError('')
     try {
       await api.post(`/messages/conversations/${activeId}/catalog`)
-    } catch { /* fallback */ }
+      await refreshConversation(activeId)
+    } catch (error) {
+      setMessageError(error?.response?.data?.error || 'No se pudo enviar el catálogo. Intenta de nuevo.')
+    }
   }
 
   return (
@@ -505,6 +543,11 @@ export default function Messages() {
 
           {/* Input area */}
           <div className="px-6 py-4 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800">
+            {messageError && (
+              <p className="mb-2 rounded-lg bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+                {messageError}
+              </p>
+            )}
             <div className="flex gap-2 mb-3">
               <button
                 onClick={handleSuggest}
@@ -525,7 +568,7 @@ export default function Messages() {
             <div className="flex gap-3">
               <textarea
                 value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
+                onChange={(e) => { setInputText(e.target.value); setMessageError('') }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
                 placeholder="Type a message… (Enter to send)"
                 rows={2}

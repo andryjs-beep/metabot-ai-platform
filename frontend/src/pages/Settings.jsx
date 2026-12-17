@@ -1064,6 +1064,27 @@ export default function Settings() {
               </div>
             )}
 
+            {metaConfig?.lastDm?.at && (
+              <div className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white/80 dark:bg-gray-900/60 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                <p>
+                  <b>Último DM entrante:</b>{' '}
+                  {new Date(metaConfig.lastDm.at).toLocaleString()}
+                  {metaConfig.lastDm.platform
+                    ? ` · ${metaConfig.lastDm.platform === 'facebook' ? 'Facebook' : 'Instagram'}`
+                    : ''}
+                </p>
+                {metaConfig.lastDm.note && (
+                  <p className={metaConfig.lastDm.outcome === 'error'
+                    ? 'text-red-700 dark:text-red-300 font-medium'
+                    : metaConfig.lastDm.outcome === 'stored_no_reply'
+                      ? 'text-amber-700 dark:text-amber-300 font-medium'
+                      : 'text-green-700 dark:text-green-300 font-medium'}>
+                    ↳ {metaConfig.lastDm.note}
+                  </p>
+                )}
+              </div>
+            )}
+
             {diagnostic && (
               <div className="space-y-2.5 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-white/90 dark:bg-gray-900/70 text-xs">
                 <div className="flex items-center justify-between gap-2">
