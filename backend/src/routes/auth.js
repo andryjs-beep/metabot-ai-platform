@@ -17,6 +17,10 @@ import BotConfig from '../models/BotConfig.js';
 import User from '../models/User.js';
 import { hashPassword, verifyPassword, signJwt } from '../utils/authToken.js';
 import { requireAuth } from '../middleware/requireAuth.js';
+import {
+  findLegacyTenantIndexes,
+  repairLegacyTenantIndexes,
+} from '../utils/legacyIndexes.js';
 
 const router = Router();
 
@@ -617,6 +621,25 @@ const diagnoseMetaConnection = async (req, config) => {
   const warnings = [];
   const notes = [];
   const repaired = [];
+
+  // 0) Legacy single-tenant unique indexes block new chats for a sender who
+  // already chats with another business (for example ADN Store VE vs ADN
+  // Textil). Repair them here too so pressing "Revisar conexión" heals the DB.
+  const legacyIndexesBefore = await findLegacyTenantIndexes();
+  if (legacyIndexesBefore.length > 0) {
+    const dropped = await repairLegacyTenantIndexes();
+    if (dropped) {
+      repaired.push(
+        'Se eliminaron índices antiguos de la base de datos que impedían guardar un mismo cliente en dos negocios distintos.'
+      );
+    } else {
+      warnings.push(
+        `La base de datos todavía tiene índices antiguos (${legacyIndexesBefore.join(
+          ', '
+        )}) que pueden impedir que entren chats de clientes que ya escribieron al otro negocio. Reinicia el servicio en Render o revisa los permisos del usuario de MongoDB Atlas.`
+      );
+    }
+  }
 
   const appId = config.metaAppId || process.env.META_APP_ID || '';
   const appSecret = config.metaAppSecret || process.env.META_APP_SECRET || '';

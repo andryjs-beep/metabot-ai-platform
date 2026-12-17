@@ -8,6 +8,7 @@ import BotConfig from '../models/BotConfig.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
+import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -87,22 +88,24 @@ export const handleIncomingComment = async (webhookData) => {
 
     const ownerId = getTenantOwnerId();
     // Upsert to avoid duplicates
-    const savedMsg = await Message.findOneAndUpdate(
-      { ownerId, messageId: commentId },
-      {
-        $setOnInsert: {
-          ownerId,
-          platform: 'facebook',
-          type: 'comment',
-          messageId: commentId,
-          postId,
-          userId,
-          userName,
-          content: text,
-          replyStatus: 'pending',
+    const savedMsg = await retryAfterLegacyIndexRepair('FB Comment', () =>
+      Message.findOneAndUpdate(
+        { ownerId, messageId: commentId },
+        {
+          $setOnInsert: {
+            ownerId,
+            platform: 'facebook',
+            type: 'comment',
+            messageId: commentId,
+            postId,
+            userId,
+            userName,
+            content: text,
+            replyStatus: 'pending',
+          },
         },
-      },
-      { upsert: true, new: true }
+        { upsert: true, new: true }
+      )
     );
 
     if (savedMsg.replyStatus !== 'pending') return;
@@ -203,26 +206,28 @@ export const handleIncomingDM = async (webhookData) => {
     const userProfilePic = userInfo?.profile_pic || null;
 
     const ownerId = getTenantOwnerId();
-    // Find or create conversation
-    let conversation = await Conversation.findOneAndUpdate(
-      { ownerId, platform: 'facebook', userId: senderId },
-      {
-        $setOnInsert: {
-          ownerId,
-          platform: 'facebook',
-          userId: senderId,
+    // Find or create conversation. If a legacy single-tenant unique index
+    // rejects the insert, drop it and retry once.
+    const conversation = await retryAfterLegacyIndexRepair('FB DM', () =>
+      Conversation.findOneAndUpdate(
+        { ownerId, platform: 'facebook', userId: senderId },
+        {
+          $setOnInsert: {
+            ownerId,
+            platform: 'facebook',
+            userId: senderId,
+          },
+          $set: {
+            lastActivity: new Date(),
+            lastUserInteractionAt: new Date(),
+            isOpen: true,
+            remarketingSent: false,
+            ...(userName !== 'Facebook User' && { userName }),
+            ...(userProfilePic && { userProfilePic }),
+          },
         },
-        $set: {
-          lastActivity: new Date(),
-          lastUserInteractionAt: new Date(),
-          isOpen: true,
-          remarketingSent: false,
-          isOpen: true,
-          ...(userName !== 'Facebook User' && { userName }),
-          ...(userProfilePic && { userProfilePic }),
-        },
-      },
-      { upsert: true, new: true }
+        { upsert: true, new: true }
+      )
     );
 
     // Append incoming message and persist it immediately so it is not lost

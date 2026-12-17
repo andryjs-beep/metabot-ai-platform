@@ -359,6 +359,33 @@ const isOwnAccount = (id, config, entryId) => {
 };
 
 /**
+ * Human-readable summary of what a webhook entry actually contained, so
+ * Settings can show "DM de Instagram" instead of only "Instagram".
+ */
+const describeWebhookEntry = (platform, entry) => {
+  const label = platform === 'instagram' ? 'Instagram' : 'Facebook';
+  const kinds = [];
+  for (const change of entry.changes || []) {
+    if (change.field === 'comments') kinds.push('Comentario');
+    else if (change.field === 'messages') kinds.push('Mensaje');
+    else if (change.field === 'feed') {
+      kinds.push(change.value?.item === 'comment' ? 'Comentario' : 'Publicación');
+    }
+  }
+  for (const event of entry.messaging || []) {
+    if (event.postback) kinds.push('Botón');
+    else if (event.message?.is_echo) kinds.push('Eco');
+    else if (event.message) kinds.push('DM');
+    else if (event.reaction) kinds.push('Reacción');
+    else if (event.read) kinds.push('Leído');
+    else if (event.delivery) kinds.push('Entrega');
+    else kinds.push('Evento');
+  }
+  const unique = [...new Set(kinds)];
+  return unique.length ? `${unique.join('/')} de ${label}` : `Evento de ${label}`;
+};
+
+/**
  * Route the webhook payload to the correct service handler.
  * @param {object} body - Parsed JSON body from Meta
  */
@@ -383,7 +410,12 @@ const processWebhookEvent = async (body) => {
         );
         await BotConfig.updateOne(
           { _id: config._id },
-          { $set: { metaLastWebhookAt: new Date(), metaLastWebhookKind: 'Instagram' } }
+          {
+            $set: {
+              metaLastWebhookAt: new Date(),
+              metaLastWebhookKind: describeWebhookEntry('instagram', entry),
+            },
+          }
         ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
@@ -435,7 +467,12 @@ const processWebhookEvent = async (body) => {
         }
         await BotConfig.updateOne(
           { _id: config._id },
-          { $set: { metaLastWebhookAt: new Date(), metaLastWebhookKind: 'Facebook' } }
+          {
+            $set: {
+              metaLastWebhookAt: new Date(),
+              metaLastWebhookKind: describeWebhookEntry('facebook', entry),
+            },
+          }
         ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {

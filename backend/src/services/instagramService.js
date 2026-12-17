@@ -8,6 +8,7 @@ import BotConfig from '../models/BotConfig.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
+import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
@@ -94,22 +95,24 @@ export const handleIncomingComment = async (webhookData) => {
 
     const ownerId = getTenantOwnerId();
     // Persist the comment (upsert by ownerId + messageId to avoid duplicates)
-    const savedMsg = await Message.findOneAndUpdate(
-      { ownerId, messageId: commentId },
-      {
-        $setOnInsert: {
-          ownerId,
-          platform: 'instagram',
-          type: 'comment',
-          messageId: commentId,
-          postId,
-          userId,
-          userName,
-          content: text,
-          replyStatus: 'pending',
+    const savedMsg = await retryAfterLegacyIndexRepair('IG Comment', () =>
+      Message.findOneAndUpdate(
+        { ownerId, messageId: commentId },
+        {
+          $setOnInsert: {
+            ownerId,
+            platform: 'instagram',
+            type: 'comment',
+            messageId: commentId,
+            postId,
+            userId,
+            userName,
+            content: text,
+            replyStatus: 'pending',
+          },
         },
-      },
-      { upsert: true, new: true }
+        { upsert: true, new: true }
+      )
     );
 
     // If this was already processed, skip
@@ -219,26 +222,28 @@ export const handleIncomingDM = async (webhookData) => {
     const userProfilePic = userInfo?.profile_pic || null;
 
     const ownerId = getTenantOwnerId();
-    // Find or create a conversation thread for this user
-    let conversation = await Conversation.findOneAndUpdate(
-      { ownerId, platform: 'instagram', userId: senderId },
-      {
-        $setOnInsert: {
-          ownerId,
-          platform: 'instagram',
-          userId: senderId,
+    // Find or create a conversation thread for this user. If a legacy
+    // single-tenant unique index rejects the insert, drop it and retry once.
+    const conversation = await retryAfterLegacyIndexRepair('IG DM', () =>
+      Conversation.findOneAndUpdate(
+        { ownerId, platform: 'instagram', userId: senderId },
+        {
+          $setOnInsert: {
+            ownerId,
+            platform: 'instagram',
+            userId: senderId,
+          },
+          $set: {
+            lastActivity: new Date(),
+            lastUserInteractionAt: new Date(),
+            isOpen: true,
+            remarketingSent: false,
+            ...(userName !== 'Instagram User' && { userName }),
+            ...(userProfilePic && { userProfilePic }),
+          },
         },
-        $set: {
-          lastActivity: new Date(),
-          lastUserInteractionAt: new Date(),
-          isOpen: true,
-          remarketingSent: false,
-          isOpen: true,
-          ...(userName !== 'Instagram User' && { userName }),
-          ...(userProfilePic && { userProfilePic }),
-        },
-      },
-      { upsert: true, new: true }
+        { upsert: true, new: true }
+      )
     );
 
     // Append the incoming user message to the history and persist it right

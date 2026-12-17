@@ -25,6 +25,7 @@ import { requireAuth } from './middleware/requireAuth.js';
 import { startRemarketingScheduler } from './services/remarketingService.js';
 import Automation from './models/Automation.js';
 import BotConfig from './models/BotConfig.js';
+import { repairLegacyTenantIndexes } from './utils/legacyIndexes.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -213,6 +214,20 @@ const start = async () => {
     console.log('✅ Índices de BotConfig sincronizados');
   } catch (error) {
     console.error('⚠️ No se pudieron sincronizar los índices de BotConfig:', error.message);
+  }
+
+  // Drop legacy single-tenant unique indexes from Conversation and Message
+  // ({platform, userId} and {messageId}) and recreate the per-tenant indexes.
+  // If the old {platform, userId} index stays in Atlas, a sender who already
+  // chats with one business cannot be saved under another business (E11000),
+  // so their DMs arrive at the webhook but never appear in Messages.
+  try {
+    const repaired = await repairLegacyTenantIndexes();
+    if (repaired) {
+      console.log('✅ Índices de Conversation/Message reparados para multi-negocio');
+    }
+  } catch (error) {
+    console.error('⚠️ No se pudieron reparar los índices legacy:', error.message);
   }
 
   startRemarketingScheduler();

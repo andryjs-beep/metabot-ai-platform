@@ -9,6 +9,7 @@
 import Automation from '../models/Automation.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
+import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
 import {
   replyToInstagramComment,
   replyToFacebookComment,
@@ -113,20 +114,22 @@ export const executeCommentAutomation = async ({
     // Record in Conversation history if we have a userId
     if (dmSent && userId && userId !== 'unknown') {
       const ownerId = automation.ownerId || getTenantOwnerId();
-      await Conversation.findOneAndUpdate(
-        { ownerId, platform, userId },
-        {
-          $setOnInsert: { ownerId, platform, userId, userName: userName || 'Usuario' },
-          $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
-          $push: {
-            messages: {
-              role: 'assistant',
-              content: buttonText ? `${text}\n[Botón: ${buttonText}]` : text,
-              timestamp: new Date(),
+      await retryAfterLegacyIndexRepair('Automation DM', () =>
+        Conversation.findOneAndUpdate(
+          { ownerId, platform, userId },
+          {
+            $setOnInsert: { ownerId, platform, userId, userName: userName || 'Usuario' },
+            $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
+            $push: {
+              messages: {
+                role: 'assistant',
+                content: buttonText ? `${text}\n[Botón: ${buttonText}]` : text,
+                timestamp: new Date(),
+              },
             },
           },
-        },
-        { upsert: true }
+          { upsert: true }
+        )
       );
     }
   }
@@ -155,29 +158,31 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
   }
 
   const ownerId = automation.ownerId || getTenantOwnerId();
-  await Conversation.findOneAndUpdate(
-    { ownerId, platform, userId: senderId },
-    {
-      $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
-      $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
-      $push: {
-        messages: {
-          $each: [
-            {
-              role: 'user',
-              content: `[Clic en botón: ${buttonTitle}]`,
-              timestamp: new Date(),
-            },
-            {
-              role: 'assistant',
-              content: followUp,
-              timestamp: new Date(),
-            },
-          ],
+  await retryAfterLegacyIndexRepair('Automation Follow-up', () =>
+    Conversation.findOneAndUpdate(
+      { ownerId, platform, userId: senderId },
+      {
+        $setOnInsert: { ownerId, platform, userId: senderId, userName: `${platform} User` },
+        $set: { lastActivity: new Date(), lastUserInteractionAt: new Date(), isOpen: true, remarketingSent: false },
+        $push: {
+          messages: {
+            $each: [
+              {
+                role: 'user',
+                content: `[Clic en botón: ${buttonTitle}]`,
+                timestamp: new Date(),
+              },
+              {
+                role: 'assistant',
+                content: followUp,
+                timestamp: new Date(),
+              },
+            ],
+          },
         },
       },
-    },
-    { upsert: true }
+      { upsert: true }
+    )
   );
 
   automation.stats.buttonClickCount += 1;
