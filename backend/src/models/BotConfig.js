@@ -125,6 +125,7 @@ const botConfigSchema = new mongoose.Schema(
       aiQuotaExhausted: { type: Boolean, default: false },
       aiLastErrorProvider: { type: String, default: '' },
       aiLastErrorMessage: { type: String, default: '' },
+      aiLastErrorAt: { type: Date, default: null },
       aiQuotaExhaustedAt: { type: Date, default: null },
     },
 

@@ -24,7 +24,7 @@ const DEMO_STATS = {
 
 const DEMO_CONFIG = {
   autoReplyComments: true,
-  autoReplyDMs: false,
+  autoReplyDMs: true,
   aiModel: 'gemini',
   instagramConnected: true,
   facebookConnected: true,

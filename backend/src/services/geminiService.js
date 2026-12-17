@@ -49,23 +49,35 @@ export const generateGeminiResponse = async (
     parts: [{ text: userMessage }],
   });
 
-  try {
+  const generateWithModel = async (name) => {
     const model = client.getGenerativeModel({
-      model: modelName,
+      model: name,
       systemInstruction: systemPrompt,
     });
     const result = await model.generateContent({ contents });
     return result.response.text();
+  };
+
+  try {
+    return await generateWithModel(modelName);
   } catch (err) {
-    // Fallback to default economical model if selected model is unavailable/404
-    if (modelName !== DEFAULT_GEMINI_MODEL && /404|not found/i.test(err.message || '')) {
-      const fallbackModel = client.getGenerativeModel({
-        model: DEFAULT_GEMINI_MODEL,
-        systemInstruction: systemPrompt,
-      });
-      const result = await fallbackModel.generateContent({ contents });
-      return result.response.text();
+    if (!/404|not found/i.test(err.message || '')) throw err;
+
+    // If the configured model is unavailable (404), try the current default
+    // and then well-known fallback models.
+    const candidates = [DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite'].filter(
+      (name) => name !== modelName
+    );
+    let lastError = err;
+    for (const candidate of candidates) {
+      try {
+        console.warn(`⚠️ [Gemini] Modelo ${modelName} no disponible; probando ${candidate}`);
+        return await generateWithModel(candidate);
+      } catch (fallbackErr) {
+        lastError = fallbackErr;
+        if (!/404|not found/i.test(fallbackErr.message || '')) throw fallbackErr;
+      }
     }
-    throw err;
+    throw lastError;
   }
 };

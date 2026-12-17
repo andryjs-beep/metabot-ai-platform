@@ -229,6 +229,7 @@ router.post('/reset-usage', async (req, res, next) => {
           'aiUsage.aiQuotaExhausted': false,
           'aiUsage.aiLastErrorProvider': '',
           'aiUsage.aiLastErrorMessage': '',
+          'aiUsage.aiLastErrorAt': null,
           'aiUsage.aiQuotaExhaustedAt': null,
         },
       },

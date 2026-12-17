@@ -66,25 +66,162 @@ router.post('/', (req, res) => {
   setImmediate(() => processWebhookEvent(body));
 });
 
-const resolveTenantForEntry = async (_platform, entryId) => {
-  const idStr = entryId ? String(entryId) : '';
-  const configs = idStr
-    ? await BotConfig.find({
-        $or: [{ metaInstagramAccountId: idStr }, { metaPageId: idStr }],
-      }).lean()
-    : [];
+const GRAPH_BASE_URL = 'https://graph.facebook.com/v21.0';
 
-  if (configs.length > 1) {
-    // Never route to a random tenant: that would answer with the wrong
-    // business/page. This only happens if the same page/IG was linked twice.
-    console.error(
-      `⚠️ [Webhook] La Fanpage/IG ${idStr} está vinculada a ${configs.length} cuentas de la plataforma (${configs
-        .map((c) => c.ownerId)
-        .join(', ')}). Evento omitido para evitar respuestas cruzadas.`
-    );
+const collectEntryIds = (entry) =>
+  [
+    entry?.id,
+    ...(entry?.messaging || []).map((m) => m?.recipient?.id),
+    ...(entry?.changes || []).map((c) => c?.value?.recipient?.id),
+  ].filter(Boolean);
+
+/**
+ * Tries to recover missing Meta identity fields for legacy configs so an
+ * incoming webhook can still be routed to the right tenant instead of dropped.
+ */
+const recoverTenantIdentity = async (platform, idStr) => {
+  try {
+    if (platform === 'instagram') {
+      // 1) IG ID present in the saved available-pages list of the active Page.
+      const storedMatches = await BotConfig.find({
+        'metaAvailablePages.instagramAccountId': idStr,
+      }).lean();
+      for (const c of storedMatches) {
+        const page = (c.metaAvailablePages || []).find(
+          (p) => String(p.instagramAccountId || '') === idStr
+        );
+        if (page && String(c.metaPageId || '') === String(page.pageId)) {
+          const updates = {
+            metaInstagramAccountId: idStr,
+            ...(page.instagramUsername ? { metaInstagramUsername: page.instagramUsername } : {}),
+          };
+          await BotConfig.updateOne({ _id: c._id }, { $set: updates });
+          console.log(
+            `🩹 [Webhook] IG ${idStr} recuperado desde la lista de páginas de ${c.ownerId}`
+          );
+          return { ...c, ...updates };
+        }
+      }
+
+      // 2) Ask Meta for the IG linked to the active Page of configs missing the IG ID.
+      const missingIgConfigs = await BotConfig.find({
+        metaPageId: { $nin: ['', null] },
+        metaPageAccessToken: { $nin: ['', null] },
+        $or: [
+          { metaInstagramAccountId: '' },
+          { metaInstagramAccountId: null },
+          { metaInstagramAccountId: { $exists: false } },
+        ],
+      })
+        .select('_id ownerId metaPageId metaPageAccessToken metaInstagramAccountId metaInstagramUsername')
+        .lean();
+
+      for (const c of missingIgConfigs) {
+        try {
+          const res = await fetch(
+            `${GRAPH_BASE_URL}/${encodeURIComponent(c.metaPageId)}?fields=instagram_business_account{id,username}&access_token=${encodeURIComponent(
+              c.metaPageAccessToken
+            )}`
+          );
+          const data = await res.json();
+          const ig = data?.instagram_business_account;
+          if (res.ok && ig?.id) {
+            const updates = {
+              metaInstagramAccountId: String(ig.id),
+              metaInstagramUsername: ig.username || '',
+            };
+            await BotConfig.updateOne({ _id: c._id }, { $set: updates });
+            console.log(
+              `🩹 [Webhook] IG de la Fanpage ${c.metaPageId} (${c.ownerId}) completado: ${ig.id}`
+            );
+            if (String(ig.id) === idStr) return { ...c, ...updates };
+          }
+        } catch {
+          // Non-critical: try the next config.
+        }
+      }
+      return null;
+    }
+
+    if (platform === 'page') {
+      // Legacy config without metaPageId: recover it from the stored page list.
+      const candidates = await BotConfig.find({
+        'metaAvailablePages.pageId': idStr,
+        $or: [
+          { metaPageId: '' },
+          { metaPageId: null },
+          { metaPageId: { $exists: false } },
+        ],
+      }).lean();
+
+      for (const c of candidates) {
+        const page = (c.metaAvailablePages || []).find((p) => String(p.pageId) === idStr);
+        if (!page) continue;
+        if (
+          page.pageAccessToken &&
+          c.metaPageAccessToken &&
+          String(page.pageAccessToken) !== String(c.metaPageAccessToken)
+        ) {
+          continue;
+        }
+        const updates = {
+          metaPageId: idStr,
+          metaPageName: page.pageName || c.metaPageName || '',
+          ...(page.pageAccessToken ? { metaPageAccessToken: page.pageAccessToken } : {}),
+          ...(page.instagramAccountId
+            ? {
+                metaInstagramAccountId: String(page.instagramAccountId),
+                metaInstagramUsername: page.instagramUsername || '',
+              }
+            : {}),
+        };
+        await BotConfig.updateOne({ _id: c._id }, { $set: updates });
+        console.log(`🩹 [Webhook] Fanpage ${idStr} recuperada para ${c.ownerId}`);
+        return { ...c, ...updates };
+      }
+    }
+    return null;
+  } catch {
     return null;
   }
-  if (configs.length === 1) return configs[0];
+};
+
+const resolveTenantForEntry = async (platform, entryIds) => {
+  const ids = [
+    ...new Set(
+      (Array.isArray(entryIds) ? entryIds : [entryIds])
+        .filter(Boolean)
+        .map((v) => String(v).trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (ids.length === 0) return null;
+
+  // Match one ID at a time, in priority order (entry.id first), so a secondary
+  // recipient id can never create a false conflict between two tenants.
+  for (const id of ids) {
+    const configs = await BotConfig.find({
+      $or: [{ metaInstagramAccountId: id }, { metaPageId: id }],
+    }).lean();
+
+    if (configs.length > 1) {
+      // Never route to a random tenant: that would answer with the wrong
+      // business/page. This only happens if the same page/IG was linked twice.
+      console.error(
+        `⚠️ [Webhook] La Fanpage/IG ${id} está vinculada a ${configs.length} cuentas de la plataforma (${configs
+          .map((c) => c.ownerId)
+          .join(', ')}). Evento omitido para evitar respuestas cruzadas.`
+      );
+      return null;
+    }
+    if (configs.length === 1) return configs[0];
+  }
+
+  // No direct match: try to heal missing identity fields on legacy configs.
+  for (const id of ids) {
+    const recovered = await recoverTenantIdentity(platform, id);
+    if (recovered) return recovered;
+  }
 
   // Fallback only if a single tenant exists (legacy single-tenant setup)
   const count = await BotConfig.countDocuments();
@@ -131,9 +268,12 @@ const processWebhookEvent = async (body) => {
     // ── Instagram ────────────────────────────────────────────────────────────
     if (body.object === 'instagram') {
       for (const entry of body.entry || []) {
-        const config = await resolveTenantForEntry('instagram', entry.id);
+        const entryIds = collectEntryIds(entry);
+        const config = await resolveTenantForEntry('instagram', entryIds);
         if (!config) {
-          console.warn(`⚠️  No tenant found for Instagram entry.id=${entry.id}`);
+          console.warn(
+            `⚠️  No tenant found for Instagram entry IDs=${entryIds.join(', ') || entry?.id || 'unknown'}`
+          );
           continue;
         }
         console.log(
@@ -179,9 +319,12 @@ const processWebhookEvent = async (body) => {
     // ── Facebook Page ────────────────────────────────────────────────────────
     if (body.object === 'page') {
       for (const entry of body.entry || []) {
-        const config = await resolveTenantForEntry('page', entry.id);
+        const entryIds = collectEntryIds(entry);
+        const config = await resolveTenantForEntry('page', entryIds);
         if (!config) {
-          console.warn(`⚠️  No tenant found for Facebook Page entry.id=${entry.id}`);
+          console.warn(
+            `⚠️  No tenant found for Facebook Page entry IDs=${entryIds.join(', ') || entry?.id || 'unknown'}`
+          );
           continue;
         }
 

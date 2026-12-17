@@ -225,16 +225,22 @@ export const handleIncomingDM = async (webhookData) => {
       { upsert: true, new: true }
     );
 
-    // Append incoming message
+    // Append incoming message and persist it immediately so it is not lost
+    // if the AI request below fails.
     conversation.messages.push({
       role: 'user',
       content: msgText,
       mediaUrl,
       timestamp,
     });
+    await conversation.save();
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
-      await conversation.save();
+      console.warn(
+        `⏭️ [FB DM] Sin respuesta para ${config.businessName || config.ownerId} (${senderId}): ${
+          !config.autoReplyDMs ? 'Auto-reply de DMs desactivado' : 'Conversación pausada por IA'
+        }`
+      );
       return;
     }
 

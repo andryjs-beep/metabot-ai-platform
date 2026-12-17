@@ -241,16 +241,22 @@ export const handleIncomingDM = async (webhookData) => {
       { upsert: true, new: true }
     );
 
-    // Append the incoming user message to the history
+    // Append the incoming user message to the history and persist it right
+    // away so it is not lost if the AI request below fails.
     conversation.messages.push({
       role: 'user',
       content: msgText,
       mediaUrl,
       timestamp,
     });
+    await conversation.save();
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
-      await conversation.save();
+      console.warn(
+        `⏭️ [IG DM] Sin respuesta para ${config.businessName || config.ownerId} (${senderId}): ${
+          !config.autoReplyDMs ? 'Auto-reply de DMs desactivado' : 'Conversación pausada por IA'
+        }`
+      );
       return;
     }
 

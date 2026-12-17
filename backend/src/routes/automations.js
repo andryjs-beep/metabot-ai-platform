@@ -38,6 +38,97 @@ const describeMetaError = (platform, message = '') => {
   return `${platform}: ${message}`;
 };
 
+const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0';
+
+const graphGetJson = async (url) => {
+  const res = await fetch(url);
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  return { ok: res.ok, status: res.status, data };
+};
+
+const cleanGraphId = (value) =>
+  value === undefined || value === null ? '' : String(value).trim();
+
+// The richest field set first; if Meta rejects any subfield we try safer
+// subsets instead of jumping straight to the minimal one.
+const AD_CREATIVE_FIELD_SETS = [
+  'id,name,creative{actor_id,object_story_spec{page_id,instagram_actor_id},effective_object_story_id,object_story_id,effective_instagram_media_id,effective_instagram_story_id,instagram_actor_id,instagram_permalink_url,thumbnail_url}',
+  'id,name,creative{actor_id,object_story_spec{page_id,instagram_actor_id},effective_object_story_id,effective_instagram_media_id,thumbnail_url}',
+  'id,name,creative{effective_object_story_id,effective_instagram_media_id,thumbnail_url}',
+];
+
+const fetchActiveAdsForAccount = async (adAccountId, token) => {
+  let lastError = '';
+  for (const fields of AD_CREATIVE_FIELD_SETS) {
+    const ads = [];
+    let after = '';
+    let fieldSetAccepted = true;
+
+    for (let page = 0; page < 5; page += 1) {
+      const params = new URLSearchParams({
+        effective_status: JSON.stringify(['ACTIVE']),
+        fields,
+        limit: '100',
+        access_token: token,
+      });
+      if (after) params.set('after', after);
+
+      const { ok, status, data } = await graphGetJson(
+        `${GRAPH_API_BASE}/${encodeURIComponent(adAccountId)}/ads?${params.toString()}`
+      );
+      if (!ok || !Array.isArray(data?.data)) {
+        lastError = data?.error?.message || `HTTP ${status}`;
+        fieldSetAccepted = false;
+        break;
+      }
+
+      ads.push(...data.data);
+      const nextAfter = cleanGraphId(data?.paging?.cursors?.after);
+      if (!data?.paging?.next || !nextAfter) break;
+      after = nextAfter;
+    }
+
+    if (fieldSetAccepted) return { ads, error: '', fields };
+    console.warn(
+      `[Ads] ${adAccountId} rechazó conjunto de campos (${fields.slice(0, 48)}...): ${lastError}`
+    );
+  }
+
+  return { ads: [], error: lastError || 'Meta rechazó la consulta de anuncios.', fields: '' };
+};
+
+const fetchInstagramMediaIds = async (igAccountId, token) => {
+  const ids = new Set();
+  let after = '';
+
+  for (let page = 0; page < 4; page += 1) {
+    const params = new URLSearchParams({ fields: 'id', limit: '100', access_token: token });
+    if (after) params.set('after', after);
+
+    const { ok, status, data } = await graphGetJson(
+      `${GRAPH_API_BASE}/${encodeURIComponent(igAccountId)}/media?${params.toString()}`
+    );
+    if (!ok || !Array.isArray(data?.data)) {
+      return { ids, error: data?.error?.message || `HTTP ${status}` };
+    }
+
+    for (const media of data.data) {
+      if (media?.id) ids.add(String(media.id));
+    }
+
+    const nextAfter = cleanGraphId(data?.paging?.cursors?.after);
+    if (!data?.paging?.next || !nextAfter) break;
+    after = nextAfter;
+  }
+
+  return { ids, error: '' };
+};
+
 // Meta limits interactive button titles to 20 characters, so every flow saved
 // from the API is normalized (the UI also enforces the same limit).
 const normalizeDmFlow = (dmFlow) => {
@@ -108,8 +199,9 @@ router.get('/ads', async (req, res) => {
       });
     }
 
-    const pageId = String(config?.metaPageId || '');
-    const igAccountId = String(config?.metaInstagramAccountId || '');
+    let pageId = cleanGraphId(config?.metaPageId);
+    let igAccountId = cleanGraphId(config?.metaInstagramAccountId);
+    const pageToken = cleanGraphId(config?.metaPageAccessToken);
 
     if (!pageId && !igAccountId) {
       return res.status(400).json({
@@ -119,40 +211,64 @@ router.get('/ads', async (req, res) => {
       });
     }
 
-    // IG media IDs that belong to the connected Instagram account. Used to
-    // include Instagram ads while excluding ads from other businesses.
     const warnings = [];
+    const readToken = pageToken || token;
+
+    // If the stored IG account id is missing, complete it from the connected
+    // Page so Instagram ads can be matched too.
+    if (pageId && !igAccountId) {
+      try {
+        const params = new URLSearchParams({
+          fields: 'instagram_business_account{id,username}',
+          access_token: readToken,
+        });
+        const { ok, data } = await graphGetJson(
+          `${GRAPH_API_BASE}/${encodeURIComponent(pageId)}?${params.toString()}`
+        );
+        const ig = data?.instagram_business_account;
+        if (ok && ig?.id) {
+          igAccountId = cleanGraphId(ig.id);
+          if (config?._id) {
+            await BotConfig.updateOne(
+              { _id: config._id },
+              {
+                $set: {
+                  metaInstagramAccountId: igAccountId,
+                  metaInstagramUsername: ig.username || '',
+                },
+              }
+            );
+          }
+        }
+      } catch {
+        // Non-critical: page ads can still be matched below.
+      }
+    }
+
+    // IG media IDs that belong to the connected Instagram account. Use the Page
+    // token when available (user tokens are often not allowed to read IG media).
     const igMediaIds = new Set();
     if (igAccountId) {
       try {
-        const mediaRes = await fetch(
-          `https://graph.facebook.com/v21.0/${igAccountId}/media?fields=id&limit=100&access_token=${encodeURIComponent(
-            token
-          )}`
-        );
-        const mediaData = await mediaRes.json();
-        if (mediaRes.ok && Array.isArray(mediaData?.data)) {
-          for (const media of mediaData.data) igMediaIds.add(String(media.id));
-        } else {
-          warnings.push(
-            `No se pudo leer el contenido de Instagram: ${
-              mediaData?.error?.message || mediaRes.status
-            }`
-          );
-        }
+        const { ids, error } = await fetchInstagramMediaIds(igAccountId, readToken);
+        for (const id of ids) igMediaIds.add(id);
+        if (error) warnings.push(`No se pudo leer el contenido de Instagram: ${error}`);
       } catch (err) {
         warnings.push(`No se pudo leer el contenido de Instagram: ${err.message}`);
       }
     }
 
-    const accountsRes = await fetch(
-      `https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_status&limit=100&access_token=${encodeURIComponent(
-        token
-      )}`
+    const accountsParams = new URLSearchParams({
+      fields: 'id,name,account_status',
+      limit: '100',
+      access_token: token,
+    });
+    const accounts = await graphGetJson(
+      `${GRAPH_API_BASE}/me/adaccounts?${accountsParams.toString()}`
     );
-    const accountsData = await accountsRes.json();
+    const accountsData = accounts.data;
 
-    if (!accountsRes.ok || accountsData?.error) {
+    if (!accounts.ok || accountsData?.error) {
       const msg = accountsData?.error?.message || 'No se pudieron leer las cuentas publicitarias.';
       return res.status(400).json({
         success: false,
@@ -164,63 +280,87 @@ router.get('/ads', async (req, res) => {
     const activeAds = [];
     const seen = new Set();
     let totalAdsSeen = 0;
+    let adsWithoutOwnerData = 0;
+    let adsFromOtherPageOrIg = 0;
+    const fieldsUsed = new Set();
 
     if (adAccounts.length === 0) {
       warnings.push(
         'El token de Meta no tiene acceso a ninguna cuenta publicitaria. Reconecta Meta otorgando acceso a anuncios.'
       );
     }
-    for (const acc of adAccounts.slice(0, 10)) {
-      const buildAdsUrl = (fields) =>
-        `https://graph.facebook.com/v21.0/${acc.id}/ads?effective_status=${encodeURIComponent(
-          '["ACTIVE"]'
-        )}&fields=${encodeURIComponent(fields)}&limit=50&access_token=${encodeURIComponent(token)}`;
 
-      // Rich field set first; fall back to the basic one if Meta rejects a
-      // subfield (e.g. older API versions or restricted creatives).
-      const richFields =
-        'id,name,creative{effective_object_story_id,object_story_id,object_story_spec{page_id,instagram_actor_id},effective_instagram_media_id,actor_id,instagram_user_id,thumbnail_url}';
-      const basicFields =
-        'id,name,creative{effective_object_story_id,effective_instagram_media_id,thumbnail_url}';
-
-      let adsRes = await fetch(buildAdsUrl(richFields));
-      let adsData = await adsRes.json();
-      if (!adsRes.ok || !Array.isArray(adsData?.data)) {
-        const richError = adsData?.error?.message || adsRes.status;
-        adsRes = await fetch(buildAdsUrl(basicFields));
-        adsData = await adsRes.json();
-        if (!adsRes.ok || !Array.isArray(adsData?.data)) {
-          const reason = adsData?.error?.message || richError;
-          console.warn(`[Ads] No se pudieron leer anuncios de ${acc.id}: ${reason}`);
-          warnings.push(`Cuenta publicitaria ${acc.name || acc.id}: ${reason}`);
-          continue;
-        }
+    for (const acc of adAccounts.slice(0, 25)) {
+      const { ads, error, fields } = await fetchActiveAdsForAccount(acc.id, token);
+      if (error) {
+        console.warn(`[Ads] No se pudieron leer anuncios de ${acc.id}: ${error}`);
+        warnings.push(`Cuenta publicitaria ${acc.name || acc.id}: ${error}`);
+        continue;
       }
+      if (fields) fieldsUsed.add(fields);
 
-      for (const ad of adsData.data) {
+      for (const ad of ads) {
         totalAdsSeen += 1;
         const creative = ad.creative || {};
-        const igMediaId = String(creative.effective_instagram_media_id || '');
-        const storyId = String(
-          creative.effective_object_story_id || creative.object_story_id || ''
+
+        const actorIds = new Set(
+          [creative.actor_id, creative.object_story_spec?.page_id, creative.page_id]
+            .map(cleanGraphId)
+            .filter(Boolean)
         );
-        const actorId = String(creative.actor_id || creative.object_story_spec?.page_id || '');
-        const igActorId = String(
-          creative.instagram_user_id || creative.object_story_spec?.instagram_actor_id || ''
+        const igActorIds = new Set(
+          [
+            creative.instagram_actor_id,
+            creative.instagram_user_id,
+            creative.object_story_spec?.instagram_actor_id,
+          ]
+            .map(cleanGraphId)
+            .filter(Boolean)
         );
+        const storyIds = [creative.effective_object_story_id, creative.object_story_id]
+          .map(cleanGraphId)
+          .filter(Boolean);
+        const adIgMediaIds = [
+          creative.effective_instagram_media_id,
+          creative.effective_instagram_story_id,
+          creative.source_instagram_media_id,
+          creative.object_instagram_media_id,
+        ]
+          .map(cleanGraphId)
+          .filter(Boolean);
         const thumbnail = creative.thumbnail_url || null;
 
-        // Match by creative actor (most reliable), post ID prefix or IG actor.
+        if (
+          actorIds.size === 0 &&
+          igActorIds.size === 0 &&
+          storyIds.length === 0 &&
+          adIgMediaIds.length === 0
+        ) {
+          adsWithoutOwnerData += 1;
+        }
+
+        // Match by creative actor/page, story ID prefix, IG actor or known IG media.
         const belongsToPage =
-          Boolean(pageId) && (actorId === pageId || storyId.startsWith(`${pageId}_`));
+          Boolean(pageId) &&
+          (actorIds.has(pageId) ||
+            storyIds.some((sid) => sid === pageId || sid.startsWith(`${pageId}_`)));
+
         const belongsToIg =
           Boolean(igAccountId) &&
-          (igActorId === igAccountId || igMediaIds.has(igMediaId));
+          (igActorIds.has(igAccountId) ||
+            actorIds.has(igAccountId) ||
+            adIgMediaIds.some((mid) => igMediaIds.has(mid)));
 
-        // Skip ads that belong to a different business/page.
-        if (!belongsToPage && !belongsToIg) continue;
+        if (!belongsToPage && !belongsToIg) {
+          adsFromOtherPageOrIg += 1;
+          continue;
+        }
+
+        const pageStoryId = storyIds[0] || '';
+        const igMediaId = adIgMediaIds[0] || '';
 
         const push = (postId, platform) => {
+          if (!postId) return;
           const key = `${platform}:${postId}`;
           if (seen.has(key)) return;
           seen.add(key);
@@ -233,14 +373,15 @@ router.get('/ads', async (req, res) => {
           });
         };
 
-        if (belongsToPage && storyId) push(storyId, 'facebook');
+        if (belongsToPage && pageStoryId) push(pageStoryId, 'facebook');
         if (belongsToIg && igMediaId) push(igMediaId, 'instagram');
       }
     }
 
     console.log(
       `[Ads] pageId=${pageId || '-'} igAccountId=${igAccountId || '-'} adAccounts=${adAccounts.length} ` +
-        `adsSeen=${totalAdsSeen} matched=${activeAds.length} igMediaIds=${igMediaIds.size}`
+        `adsSeen=${totalAdsSeen} matched=${activeAds.length} igMediaIds=${igMediaIds.size} ` +
+        `noOwnerData=${adsWithoutOwnerData} otherOwner=${adsFromOtherPageOrIg} fieldSets=${fieldsUsed.size}`
     );
 
     if (totalAdsSeen === 0) {
@@ -248,8 +389,12 @@ router.get('/ads', async (req, res) => {
         'No se encontraron anuncios activos en las cuentas publicitarias accesibles con este token.'
       );
     } else if (activeAds.length === 0) {
+      let detail = ` Se revisaron ${totalAdsSeen} anuncio(s) activo(s).`;
+      if (adsWithoutOwnerData > 0) {
+        detail += ` ${adsWithoutOwnerData} no devolvieron datos de página/Instagram.`;
+      }
       warnings.push(
-        'Hay anuncios activos, pero ninguno pertenece a la Fanpage/Instagram conectada en esta cuenta. Verifica que hayas seleccionado la Página/IG correcta.'
+        `Hay anuncios activos, pero ninguno pertenece a la Fanpage/Instagram conectada en esta cuenta. Verifica que hayas seleccionado la Página/IG correcta.${detail}`
       );
     }
 

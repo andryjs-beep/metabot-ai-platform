@@ -32,7 +32,7 @@ const DEMO_CONFIG = {
   businessInfo: 'Tienda de ropa y calzado. Envíos a todo el país. Medios de pago: efectivo, tarjeta, transferencia.',
   exchangeRateBs: 0,
   autoReplyComments: true,
-  autoReplyDMs: false,
+  autoReplyDMs: true,
   replyDelayValue: 0,
   replyDelayUnit: 'seconds',
   remarketingEnabled: false,
@@ -144,7 +144,7 @@ export default function Settings() {
       await api.put('/config', {
         systemPrompt: data.systemPrompt,
         aiModel: data.aiModel,
-        geminiModel: data.geminiModel || 'gemini-2.5-flash-lite',
+        geminiModel: data.geminiModel || 'gemini-3.5-flash-lite',
         openaiModel: data.openaiModel || 'gpt-4o-mini',
         ...(data.geminiApiKey?.trim() ? { geminiApiKey: data.geminiApiKey.trim() } : {}),
         ...(data.openaiApiKey?.trim() ? { openaiApiKey: data.openaiApiKey.trim() } : {}),
@@ -382,6 +382,20 @@ export default function Settings() {
                 </button>
               ))}
             </div>
+
+            {/* Warn immediately if the selected provider has no API key */}
+            {config &&
+              form.aiModel &&
+              !(form.aiModel === 'openai'
+                ? config.openaiApiKeyConfigured
+                : config.geminiApiKeyConfigured) && (
+                <div className="mt-3 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs">
+                  ⚠️ El proveedor seleccionado (
+                  {form.aiModel === 'openai' ? 'OpenAI' : 'Google Gemini'}) no tiene API key
+                  configurada. La IA no podrá responder a comentarios ni DMs hasta que agregues una
+                  clave o cambies de proveedor.
+                </div>
+              )}
 
             {/* Specific model selector with cost badges */}
             <div className="mt-3 p-4 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2.5">
@@ -676,7 +690,7 @@ export default function Settings() {
       {/* AI API Usage & Low-Balance Alert */}
       <Section icon="💵" title="Consumo y Saldo de APIs (Gemini / OpenAI)">
         <div className="space-y-4">
-          {config?.aiUsage?.aiQuotaExhausted && (
+          {config?.aiUsage?.aiQuotaExhausted ? (
             <div className="p-4 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/40 dark:border-red-800 text-red-800 dark:text-red-200 text-sm">
               <p className="font-semibold">
                 ⚠️ Alerta: Sin saldo o cuota agotada en{' '}
@@ -686,7 +700,19 @@ export default function Settings() {
                 <p className="text-xs mt-1 opacity-90">{config.aiUsage.aiLastErrorMessage}</p>
               )}
             </div>
-          )}
+          ) : config?.aiUsage?.aiLastErrorMessage ? (
+            <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-sm">
+              <p className="font-semibold">
+                ⚠️ La IA falló en el último intento (
+                {(config.aiUsage.aiLastErrorProvider || 'IA').toUpperCase()})
+              </p>
+              <p className="text-xs mt-1 opacity-90">{config.aiUsage.aiLastErrorMessage}</p>
+              <p className="text-xs mt-1 opacity-80">
+                Mientras no se corrija, los DMs y comentarios de esta cuenta no recibirán respuesta
+                automática.
+              </p>
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/50">
@@ -727,10 +753,16 @@ export default function Settings() {
               onClick={async () => {
                 try {
                   await api.post('/config/reset-usage');
-                  queryClient.invalidateQueries({ queryKey: ['bot-config'] });
-                  toast.success('Contadores y alertas reiniciados');
+                  queryClient.invalidateQueries({ queryKey: ['config'] });
+                  setMetaNotice({
+                    type: 'success',
+                    text: 'Contadores y alertas de IA reiniciados.',
+                  });
                 } catch {
-                  toast.error('No se pudo reiniciar el consumo');
+                  setMetaNotice({
+                    type: 'error',
+                    text: 'No se pudo reiniciar el consumo.',
+                  });
                 }
               }}
               className="text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white underline shrink-0 ml-3"
@@ -836,6 +868,13 @@ export default function Settings() {
                   {metaConfig.pageAccessError ||
                     'Esta cuenta perdió el acceso a su Fanpage/Instagram. Pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios.'}
                 </span>
+              </div>
+            )}
+
+            {metaConfig?.webhookWarning && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>{metaConfig.webhookWarning}</span>
               </div>
             )}
 

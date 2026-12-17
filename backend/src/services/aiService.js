@@ -25,7 +25,25 @@ export const generateAIResponse = async (
   // Fetch the singleton config (created with defaults if missing)
   const config = await BotConfig.getSingleton();
 
-  const modelUsed = overrideModel || config.aiModel || 'gemini';
+  const requestedModel = overrideModel || config.aiModel || 'gemini';
+  const hasGeminiKey = Boolean(config.geminiApiKey || process.env.GEMINI_API_KEY);
+  const hasOpenAIKey = Boolean(config.openaiApiKey || process.env.OPENAI_API_KEY);
+
+  // If the selected provider has no API key but the other one does, fall back
+  // to the available provider so a misconfigured tenant does not go silent.
+  let modelUsed = requestedModel;
+  if (!overrideModel) {
+    if (requestedModel === 'openai' && !hasOpenAIKey && hasGeminiKey) {
+      modelUsed = 'gemini';
+    } else if (requestedModel === 'gemini' && !hasGeminiKey && hasOpenAIKey) {
+      modelUsed = 'openai';
+    }
+    if (modelUsed !== requestedModel) {
+      console.warn(
+        `⚠️ [AI] ${requestedModel} no tiene API key para la cuenta ${config.ownerId}; usando ${modelUsed}.`
+      );
+    }
+  }
 
   // Build a rich system prompt using business context
   let systemPrompt = config.systemPrompt || 'Eres un asistente amable y profesional.';
@@ -116,12 +134,15 @@ export const generateAIResponse = async (
             'aiUsage.aiQuotaExhausted': false,
             'aiUsage.aiLastErrorProvider': '',
             'aiUsage.aiLastErrorMessage': '',
+            'aiUsage.aiLastErrorAt': null,
+            'aiUsage.aiQuotaExhaustedAt': null,
           },
         }
       );
     }
   } catch (err) {
-    const msg = (err?.message || '').toLowerCase();
+    const errorMessage = err?.message || 'Error generando respuesta de IA';
+    const msg = errorMessage.toLowerCase();
     const isQuotaError =
       err?.status === 429 ||
       err?.status === 402 ||
@@ -132,19 +153,27 @@ export const generateAIResponse = async (
       msg.includes('exceeded') ||
       msg.includes('rate limit');
 
-    if (isQuotaError && config._id) {
-      await BotConfig.updateOne(
-        { _id: config._id },
-        {
-          $set: {
-            'aiUsage.aiQuotaExhausted': true,
-            'aiUsage.aiLastErrorProvider': modelUsed,
-            'aiUsage.aiLastErrorMessage': err?.message || 'Cuota o saldo agotado',
-            'aiUsage.aiQuotaExhaustedAt': new Date(),
-          },
-        }
-      );
+    if (config._id) {
+      // Record any AI failure (not only quota errors) so Settings can show
+      // the real reason a tenant stopped replying to DMs/comments.
+      const set = {
+        'aiUsage.aiLastErrorProvider': modelUsed,
+        'aiUsage.aiLastErrorMessage': errorMessage,
+        'aiUsage.aiLastErrorAt': new Date(),
+      };
+      if (isQuotaError) {
+        set['aiUsage.aiQuotaExhausted'] = true;
+        set['aiUsage.aiQuotaExhaustedAt'] = new Date();
+      }
+      try {
+        await BotConfig.updateOne({ _id: config._id }, { $set: set });
+      } catch {
+        // Never mask the original AI error with a logging failure.
+      }
     }
+    console.error(
+      `❌ [AI] Error respondiendo con ${modelUsed} para la cuenta ${config.ownerId}: ${errorMessage}`
+    );
     throw err;
   }
 

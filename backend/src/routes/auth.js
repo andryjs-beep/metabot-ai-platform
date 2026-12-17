@@ -312,7 +312,26 @@ const hydrateMetaIdentity = async (config) => {
   return config;
 };
 
+const subscriptionCache = new Map();
+
 const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = '') => {
+  if (!pageId || !pageAccessToken) {
+    return {
+      pageOk: false,
+      pageError: 'Falta la Fanpage o su token de acceso.',
+      igOk: false,
+      igError: '',
+    };
+  }
+
+  const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}:${igAccountId || ''}`;
+  const cached = subscriptionCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return cached.result;
+  }
+
+  const result = { pageOk: false, pageError: '', igOk: false, igError: '' };
+
   try {
     const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
     const res = await fetch(url, {
@@ -324,8 +343,15 @@ const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = ''
       }),
     });
     const data = await res.json();
-    console.log(`📡 [Meta Subscribe Page ${pageId}]`, res.ok ? data : data?.error?.message || res.status);
+    if (res.ok) {
+      result.pageOk = true;
+      console.log(`📡 [Meta Subscribe Page ${pageId}]`, data);
+    } else {
+      result.pageError = data?.error?.message || `HTTP ${res.status}`;
+      console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, result.pageError);
+    }
   } catch (err) {
+    result.pageError = err.message;
     console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
   }
 
@@ -341,11 +367,21 @@ const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = ''
         }),
       });
       const igData = await igRes.json();
-      console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igRes.ok ? igData : igData?.error?.message || igRes.status);
+      if (igRes.ok) {
+        result.igOk = true;
+        console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igData);
+      } else {
+        result.igError = igData?.error?.message || `HTTP ${igRes.status}`;
+        console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, result.igError);
+      }
     } catch (err) {
+      result.igError = err.message;
       console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
     }
   }
+
+  subscriptionCache.set(cacheKey, { at: Date.now(), result });
+  return result;
 };
 
 const validate = (req, res, next) => {
@@ -493,6 +529,27 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
     );
     const pageAccessError = describePageAccessError(rawPageAccessError);
 
+    // Self-heal missing webhook subscriptions (e.g. an account whose Page/IG
+    // was connected before the app subscribed it) and surface any failure.
+    let webhookWarning = null;
+    if (config.metaPageId && config.metaPageAccessToken) {
+      const sub = await subscribePageBestEffort(
+        config.metaPageId,
+        config.metaPageAccessToken,
+        config.metaInstagramAccountId
+      );
+      const errors = [];
+      if (!sub.pageOk && sub.pageError) errors.push(`Fanpage: ${sub.pageError}`);
+      if (config.metaInstagramAccountId && !sub.igOk && sub.igError) {
+        errors.push(`Instagram: ${sub.igError}`);
+      }
+      if (errors.length > 0) {
+        webhookWarning = `No se pudieron activar los webhooks de mensajes/comentarios (${errors.join(
+          ' | '
+        )}). Pulsa "Reconectar cuenta" dejando TODAS las páginas marcadas.`;
+      }
+    }
+
     res.json({
       success: true,
       data: {
@@ -513,6 +570,7 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         },
         pageConflict: conflict ? describePageConflict(conflict) : null,
         pageAccessError,
+        webhookWarning,
         needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
