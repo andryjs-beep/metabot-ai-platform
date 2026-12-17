@@ -163,6 +163,7 @@ const botConfigSchema = new mongoose.Schema(
     // issue from a conversation persistence or AI response failure.
     metaLastDmAt: { type: Date, default: null },
     metaLastDmPlatform: { type: String, default: '' },
+    metaLastDmUser: { type: String, default: '' },
     metaLastDmOutcome: { type: String, default: '' },
     metaLastDmNote: { type: String, default: '' },
     metaAppId: { type: String, default: '' },

@@ -1072,6 +1072,7 @@ export default function Settings() {
                   {metaConfig.lastDm.platform
                     ? ` · ${metaConfig.lastDm.platform === 'facebook' ? 'Facebook' : 'Instagram'}`
                     : ''}
+                  {metaConfig.lastDm.user ? ` · ${metaConfig.lastDm.user}` : ''}
                 </p>
                 {metaConfig.lastDm.note && (
                   <p className={metaConfig.lastDm.outcome === 'error'

@@ -272,6 +272,7 @@ const parseMetaTimestamp = (ts) => {
 export const handleIncomingDM = async (webhookData) => {
   let config = null;
   let senderId = '';
+  let senderName = '';
   let stage = 'validar evento';
 
   try {
@@ -312,9 +313,10 @@ export const handleIncomingDM = async (webhookData) => {
     // Try to fetch user info (non-critical)
     stage = 'obtener perfil del cliente';
     const userInfo = await getUserInfo(senderId, 'instagram');
-    const userName = userInfo?.username
+    senderName = userInfo?.username
       ? `@${userInfo.username}`
       : userInfo?.name || 'Instagram User';
+    const userName = senderName;
     const userProfilePic = userInfo?.profile_pic || null;
 
     // Find or create a conversation thread for this user. If a legacy
@@ -351,13 +353,13 @@ export const handleIncomingDM = async (webhookData) => {
       timestamp,
     });
     await conversation.save();
-    await recordDmOutcome(config, 'instagram', 'stored', 'El DM entrante se guardó en Messages.');
+    await recordDmOutcome(config, 'instagram', 'stored', 'El DM entrante se guardó en Messages.', senderName || senderId);
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
       const note = !config.autoReplyDMs
         ? 'El DM se guardó, pero la respuesta automática está desactivada en Settings.'
         : 'El DM se guardó, pero la IA está pausada para esta conversación.';
-      await recordDmOutcome(config, 'instagram', 'stored_no_reply', note);
+      await recordDmOutcome(config, 'instagram', 'stored_no_reply', note, senderName || senderId);
       console.warn(`⏭️ [IG DM] ${note} (${senderId})`);
       return;
     }
@@ -395,10 +397,10 @@ export const handleIncomingDM = async (webhookData) => {
     conversation.remarketingSent = false;
     await conversation.save();
 
-    await recordDmOutcome(config, 'instagram', 'replied', 'DM guardado y respondido por Instagram.');
+    await recordDmOutcome(config, 'instagram', 'replied', 'DM guardado y respondido por Instagram.', senderName || senderId);
     console.log(`✅ [IG DM] Replied to user ${senderId}`);
   } catch (error) {
-    await recordDmOutcome(config, 'instagram', 'error', `${stage}: ${error.message}`);
+    await recordDmOutcome(config, 'instagram', 'error', `${stage}: ${error.message}`, senderName || senderId);
     console.error(`❌ [IG DM] Error handling DM from ${senderId || 'unknown'} at ${stage}:`, error.message);
   }
 };

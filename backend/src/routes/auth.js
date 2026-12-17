@@ -642,6 +642,7 @@ const buildLastButtonInfo = (config) => ({
 const buildLastDmInfo = (config) => ({
   at: config.metaLastDmAt || null,
   platform: config.metaLastDmPlatform || '',
+  user: config.metaLastDmUser || '',
   outcome: config.metaLastDmOutcome || '',
   note: config.metaLastDmNote || '',
 });
