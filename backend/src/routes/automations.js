@@ -16,6 +16,7 @@ import BotConfig from '../models/BotConfig.js';
 import User from '../models/User.js';
 import { PLAN_LIMITS } from './admin.js';
 import { getInstagramPosts, getFacebookPosts } from '../services/metaApi.js';
+import { getTenantOwnerId } from '../utils/tenantContext.js';
 
 const router = Router();
 
