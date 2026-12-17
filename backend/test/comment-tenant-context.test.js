@@ -77,12 +77,16 @@ test('Instagram postback dedupe uses click identity rather than original button 
     postback: { title: 'HAZ CLIC WHATSAPP', payload: 'AUTO_FLOW:flow-id' },
   };
   assert.equal(
-    getMessagingEventDedupeId('ig', event),
-    'ig_pb:customer-igsid:AUTO_FLOW:flow-id:1712345678901'
+    getMessagingEventDedupeId('ig', event, 'tenant-store-ve'),
+    'ig:tenant-store-ve:pb:customer-igsid:AUTO_FLOW:flow-id:1712345678901'
   );
   assert.equal(
-    getMessagingEventDedupeId('ig', { message: { mid: 'inbound-message-mid' } }),
-    'ig_m:inbound-message-mid'
+    getMessagingEventDedupeId('ig', { message: { mid: 'inbound-message-mid' } }, 'tenant-store-ve'),
+    'ig:tenant-store-ve:m:inbound-message-mid'
+  );
+  assert.notEqual(
+    getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-textile'),
+    getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-store-ve')
   );
 });
 

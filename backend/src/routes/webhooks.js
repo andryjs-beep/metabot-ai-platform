@@ -138,16 +138,17 @@ const collectEntryIds = (entry) =>
  * that belongs to the original button message, so deduplicating them by `mid`
  * can discard a real click. Use the postback's own sender/payload/timestamp.
  */
-export const getMessagingEventDedupeId = (platform, event) => {
+export const getMessagingEventDedupeId = (platform, event, tenantId = '') => {
+  const tenantScope = String(tenantId || 'unscoped');
   if (event?.postback) {
     const senderId = event.sender?.id;
     const payload = event.postback?.payload;
     const timestamp = event.timestamp;
     if (!senderId || !payload || !timestamp) return null;
-    return `${platform}_pb:${senderId}:${payload}:${timestamp}`;
+    return `${platform}:${tenantScope}:pb:${senderId}:${payload}:${timestamp}`;
   }
   const mid = event?.message?.mid;
-  return mid ? `${platform}_m:${mid}` : null;
+  return mid ? `${platform}:${tenantScope}:m:${mid}` : null;
 };
 
 /**
@@ -440,14 +441,14 @@ const processWebhookEvent = async (body) => {
           for (const change of entry.changes || []) {
             if (change.field === 'comments') {
               const cid = change.value?.id;
-              if (isDuplicateEvent(`ig_c:${cid}`)) continue;
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
+              if (isDuplicateEvent(`ig_c:${config.ownerId}:${cid}`)) continue;
               await handleIncomingComment(change);
             } else if (change.field === 'messages' && change.value) {
               const msgEvent = change.value;
-              const dedupeId = getMessagingEventDedupeId('ig', msgEvent);
-              if (dedupeId && isDuplicateEvent(dedupeId)) continue;
               if (isOwnAccount(msgEvent.sender?.id, config, entry.id)) continue;
+              const dedupeId = getMessagingEventDedupeId('ig', msgEvent, config.ownerId);
+              if (dedupeId && isDuplicateEvent(dedupeId)) continue;
               if (msgEvent.postback) {
                 await handlePostbackEvent(msgEvent, 'instagram');
               } else if (msgEvent.message && !msgEvent.message.is_echo) {
@@ -458,9 +459,9 @@ const processWebhookEvent = async (body) => {
 
           // Instagram DMs & Postback button clicks delivered via "messaging" array
           for (const messagingEvent of entry.messaging || []) {
-            const dedupeId = getMessagingEventDedupeId('ig', messagingEvent);
-            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
+            const dedupeId = getMessagingEventDedupeId('ig', messagingEvent, config.ownerId);
+            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'instagram');
             } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
@@ -497,17 +498,17 @@ const processWebhookEvent = async (body) => {
           for (const change of entry.changes || []) {
             if (change.field === 'feed' && change.value?.item === 'comment') {
               const cid = change.value?.comment_id || change.value?.id;
-              if (isDuplicateEvent(`fb_c:${cid}`)) continue;
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
+              if (isDuplicateEvent(`fb_c:${config.ownerId}:${cid}`)) continue;
               await handleFBComment(change);
             }
           }
 
           // Facebook Messenger DMs & Postback button clicks
           for (const messagingEvent of entry.messaging || []) {
-            const dedupeId = getMessagingEventDedupeId('fb', messagingEvent);
-            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
+            const dedupeId = getMessagingEventDedupeId('fb', messagingEvent, config.ownerId);
+            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'facebook');
             } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
