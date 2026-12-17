@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Search,
@@ -11,6 +12,7 @@ import {
   PauseCircle,
   PlayCircle,
   Bell,
+  AlertCircle,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import PlatformBadge from '../components/PlatformBadge.jsx'
@@ -128,6 +130,12 @@ export default function Messages() {
     queryFn: () => api.get('/messages/conversations').then((r) => r.data?.data ?? r.data),
     placeholderData: DEMO_CONVERSATIONS,
     refetchInterval: 10_000,
+  })
+
+  const { data: metaConfig } = useQuery({
+    queryKey: ['meta-config'],
+    queryFn: () => api.get('/auth/meta-config').then((r) => r.data?.data ?? r.data),
+    refetchInterval: 60_000,
   })
 
   useEffect(() => {
@@ -266,6 +274,34 @@ export default function Messages() {
               <span className="text-xs text-gray-400">{filtered.length} chats</span>
             </div>
           </div>
+
+          {metaConfig &&
+            metaConfig.page?.configured &&
+            (!metaConfig.instagramAccountId?.configured || !metaConfig.lastWebhookAt) && (
+              <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Esta cuenta no está recibiendo chats de Instagram
+                    </p>
+                    {!metaConfig.instagramAccountId?.configured && (
+                      <p>La Fanpage conectada no tiene un Instagram profesional vinculado.</p>
+                    )}
+                    {!metaConfig.lastWebhookAt && (
+                      <p>Meta todavía no ha enviado ningún evento a esta cuenta.</p>
+                    )}
+                  </div>
+                </div>
+                <Link
+                  to="/settings"
+                  className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+                >
+                  Revisar conexión en Settings →
+                </Link>
+              </div>
+            )}
+
           <div className="relative">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input

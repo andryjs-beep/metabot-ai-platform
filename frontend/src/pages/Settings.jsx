@@ -15,6 +15,7 @@ import {
   Unlink,
   Facebook,
   Instagram,
+  Stethoscope,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -80,6 +81,24 @@ function Field({ label, hint, children }) {
   )
 }
 
+function DiagItem({ ok, label, value }) {
+  return (
+    <div className="flex items-start gap-2 p-2 rounded-lg bg-gray-50 dark:bg-gray-800/60">
+      {ok ? (
+        <CheckCircle size={14} className="text-green-500 mt-0.5 flex-shrink-0" />
+      ) : (
+        <AlertCircle size={14} className="text-red-500 mt-0.5 flex-shrink-0" />
+      )}
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400 font-semibold">
+          {label}
+        </p>
+        <p className="text-gray-800 dark:text-gray-200 break-words">{value}</p>
+      </div>
+    </div>
+  )
+}
+
 export default function Settings() {
   const queryClient = useQueryClient()
   const { user } = useAuth()
@@ -90,6 +109,8 @@ export default function Settings() {
   const [metaNotice, setMetaNotice] = useState(null)
   const [connectingMeta, setConnectingMeta] = useState(false)
   const [showAdvancedMeta, setShowAdvancedMeta] = useState(false)
+  const [diagnostic, setDiagnostic] = useState(null)
+  const [diagnosing, setDiagnosing] = useState(false)
 
   const { data: config, isLoading } = useQuery({
     queryKey: ['config'],
@@ -260,6 +281,23 @@ export default function Settings() {
             : err.message),
       })
       setConnectingMeta(false)
+    }
+  }
+
+  const runDiagnostic = async () => {
+    setDiagnosing(true)
+    setMetaNotice(null)
+    try {
+      const res = await api.post('/auth/meta/diagnose')
+      setDiagnostic(res.data?.data ?? null)
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] })
+    } catch (err) {
+      setMetaNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'No se pudo revisar la conexión con Meta.',
+      })
+    } finally {
+      setDiagnosing(false)
     }
   }
 
@@ -797,7 +835,20 @@ export default function Settings() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 flex-shrink-0">
+              <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={runDiagnostic}
+                  disabled={diagnosing}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-purple-200 dark:border-purple-800 bg-white dark:bg-gray-800 text-purple-700 dark:text-purple-300 text-sm font-semibold hover:bg-purple-50 dark:hover:bg-purple-950/30 disabled:opacity-60 transition-colors"
+                >
+                  {diagnosing ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Stethoscope size={16} />
+                  )}
+                  Revisar conexión
+                </button>
                 <button
                   type="button"
                   onClick={handleConnectMeta}
@@ -878,6 +929,24 @@ export default function Settings() {
               </div>
             )}
 
+            {metaConfig?.instagramLinkWarning && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>{metaConfig.instagramLinkWarning}</span>
+              </div>
+            )}
+
+            {metaConfig?.webhookNotes?.length > 0 && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs bg-blue-50 text-blue-800 border border-blue-200 dark:bg-blue-950/30 dark:text-blue-200 dark:border-blue-900/50">
+                <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
+                <div className="space-y-1">
+                  {metaConfig.webhookNotes.map((note, i) => (
+                    <p key={i}>{note}</p>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {(metaConfig?.page?.name || metaConfig?.instagramAccountId?.value) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className="p-3 rounded-xl bg-white/80 dark:bg-gray-900/70 border border-blue-100 dark:border-blue-900/50">
@@ -924,6 +993,121 @@ export default function Settings() {
                   ))}
                 </select>
               </Field>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
+              <span>
+                <b>Último evento de Meta:</b>{' '}
+                {metaConfig?.lastWebhookAt
+                  ? `${new Date(metaConfig.lastWebhookAt).toLocaleString()} (${
+                      metaConfig.lastWebhookKind || 'Meta'
+                    })`
+                  : 'Nunca'}
+              </span>
+              {metaConfig?.page?.configured && !metaConfig?.lastWebhookAt && (
+                <span className="text-amber-700 dark:text-amber-300">
+                  Si ya escribiste por Instagram/Facebook y sigue en “Nunca”, Meta no está
+                  entregando los eventos a esta cuenta.
+                </span>
+              )}
+            </div>
+
+            {diagnostic && (
+              <div className="space-y-2.5 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-white/90 dark:bg-gray-900/70 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-gray-900 dark:text-white">
+                    Diagnóstico de conexión
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setDiagnostic(null)}
+                    className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <DiagItem
+                    ok={Boolean(diagnostic.page?.accessOk)}
+                    label="Acceso a la Fanpage"
+                    value={
+                      diagnostic.page?.name || diagnostic.page?.id || 'Sin Fanpage conectada'
+                    }
+                  />
+                  <DiagItem
+                    ok={Boolean(diagnostic.instagram?.linked)}
+                    label="Instagram vinculado"
+                    value={
+                      diagnostic.instagram?.linked
+                        ? `@${diagnostic.instagram.linkedUsername || diagnostic.instagram.linkedId}`
+                        : 'No vinculado'
+                    }
+                  />
+                  <DiagItem
+                    ok={Boolean(diagnostic.pageWebhooks?.hasMessages)}
+                    label="Webhook Fanpage (DMs)"
+                    value={
+                      diagnostic.pageWebhooks?.fields?.length
+                        ? diagnostic.pageWebhooks.fields.join(', ')
+                        : diagnostic.pageWebhooks?.error || 'Sin datos'
+                    }
+                  />
+                  <DiagItem
+                    ok={Boolean(
+                      diagnostic.pageWebhooks?.hasMessages ||
+                        diagnostic.instagramWebhooks?.hasMessages
+                    )}
+                    label="Webhook Instagram (DMs)"
+                    value={
+                      diagnostic.instagramWebhooks?.fields?.length
+                        ? diagnostic.instagramWebhooks.fields.join(', ')
+                        : diagnostic.pageWebhooks?.hasMessages
+                          ? 'Usa la suscripción de la Fanpage'
+                          : diagnostic.instagramWebhooks?.error || 'Sin datos'
+                    }
+                  />
+                </div>
+
+                {diagnostic.appWebhooks?.ok && (
+                  <p className="text-gray-600 dark:text-gray-300">
+                    <b>Webhooks de la app Meta:</b>{' '}
+                    {['page', 'instagram']
+                      .map((obj) => {
+                        const entry = diagnostic.appWebhooks.objects?.[obj]
+                        return `${obj}: ${
+                          entry ? (entry.active ? 'activo' : 'inactivo') : 'sin configurar'
+                        }`
+                      })
+                      .join(' · ')}
+                  </p>
+                )}
+
+                {diagnostic.repaired?.map((msg, i) => (
+                  <p
+                    key={`rep-${i}`}
+                    className="p-2 rounded-lg bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-200"
+                  >
+                    ✅ {msg}
+                  </p>
+                ))}
+                {diagnostic.warnings?.map((msg, i) => (
+                  <p
+                    key={`warn-${i}`}
+                    className="p-2 rounded-lg bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-200"
+                  >
+                    ⚠️ {msg}
+                  </p>
+                ))}
+                {diagnostic.notes?.map((msg, i) => (
+                  <p
+                    key={`note-${i}`}
+                    className="p-2 rounded-lg bg-gray-50 text-gray-700 dark:bg-gray-800/60 dark:text-gray-300"
+                  >
+                    ℹ️ {msg}
+                  </p>
+                ))}
+              </div>
             )}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs text-gray-600 dark:text-gray-400">

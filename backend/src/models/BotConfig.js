@@ -139,6 +139,10 @@ const botConfigSchema = new mongoose.Schema(
     // True when Meta stopped granting access to the stored Page (for example
     // because it was unchecked during another account's OAuth dialog).
     metaPageNeedsReconnect: { type: Boolean, default: false },
+    // Last webhook event received for this tenant (useful to diagnose silent
+    // accounts whose Page/IG is no longer subscribed).
+    metaLastWebhookAt: { type: Date, default: null },
+    metaLastWebhookKind: { type: String, default: '' },
     metaAppId: { type: String, default: '' },
     metaAppSecret: { type: String, default: '' },
     metaVerifyToken: { type: String, default: '' },

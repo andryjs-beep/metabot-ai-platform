@@ -68,6 +68,64 @@ router.post('/', (req, res) => {
 
 const GRAPH_BASE_URL = 'https://graph.facebook.com/v21.0';
 
+const pageIgCache = new Map();
+
+const fetchActualPageIg = async (pageId, pageAccessToken) => {
+  const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}`;
+  const cached = pageIgCache.get(cacheKey);
+  if (
+    cached &&
+    Date.now() - cached.at < (cached.result.id ? 10 * 60 * 1000 : 60 * 1000)
+  ) {
+    return cached.result;
+  }
+  try {
+    const params = new URLSearchParams({
+      fields: 'instagram_business_account{id,username}',
+      access_token: pageAccessToken,
+    });
+    const res = await fetch(
+      `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}?${params.toString()}`
+    );
+    const data = await res.json();
+    const ig = res.ok ? data?.instagram_business_account : null;
+    const result = ig?.id
+      ? { id: String(ig.id), username: ig.username || '' }
+      : { id: '', username: '' };
+    pageIgCache.set(cacheKey, { at: Date.now(), result });
+    return result;
+  } catch {
+    return { id: '', username: '' };
+  }
+};
+
+/**
+ * Last-resort recovery for very old configs that only stored a Page token.
+ * A Page token returns its own Page from /me with instagram_business_account;
+ * a user token does not expose that field, so this never claims a user.
+ */
+const discoverPageFromToken = async (pageAccessToken) => {
+  try {
+    const params = new URLSearchParams({
+      fields: 'id,name,instagram_business_account{id,username}',
+      access_token: pageAccessToken,
+    });
+    const res = await fetch(`${GRAPH_BASE_URL}/me?${params.toString()}`);
+    const data = await res.json();
+    if (res.ok && data?.id && data?.instagram_business_account?.id) {
+      return {
+        pageId: String(data.id),
+        pageName: data.name || '',
+        igId: String(data.instagram_business_account.id),
+        igUsername: data.instagram_business_account.username || '',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+};
+
 const collectEntryIds = (entry) =>
   [
     entry?.id,
@@ -103,38 +161,54 @@ const recoverTenantIdentity = async (platform, idStr) => {
         }
       }
 
-      // 2) Ask Meta for the IG linked to the active Page of configs missing the IG ID.
-      const missingIgConfigs = await BotConfig.find({
-        metaPageId: { $nin: ['', null] },
+      // 2) Verify the Instagram really linked to each connected Page. This
+      // heals configs with a missing OR stale IG ID (for example after the
+      // Instagram was changed/linked later), not only those with an empty ID.
+      const connectedConfigs = await BotConfig.find({
         metaPageAccessToken: { $nin: ['', null] },
-        $or: [
-          { metaInstagramAccountId: '' },
-          { metaInstagramAccountId: null },
-          { metaInstagramAccountId: { $exists: false } },
-        ],
       })
-        .select('_id ownerId metaPageId metaPageAccessToken metaInstagramAccountId metaInstagramUsername')
+        .select(
+          '_id ownerId metaPageId metaPageName metaPageAccessToken metaInstagramAccountId metaInstagramUsername'
+        )
+        .limit(20)
         .lean();
 
-      for (const c of missingIgConfigs) {
+      for (const c of connectedConfigs) {
         try {
-          const res = await fetch(
-            `${GRAPH_BASE_URL}/${encodeURIComponent(c.metaPageId)}?fields=instagram_business_account{id,username}&access_token=${encodeURIComponent(
-              c.metaPageAccessToken
-            )}`
-          );
-          const data = await res.json();
-          const ig = data?.instagram_business_account;
-          if (res.ok && ig?.id) {
+          let pageId = String(c.metaPageId || '');
+          let igId = '';
+          let igUsername = '';
+          let discovered = null;
+
+          if (pageId) {
+            const ig = await fetchActualPageIg(pageId, c.metaPageAccessToken);
+            igId = ig.id;
+            igUsername = ig.username;
+          } else {
+            discovered = await discoverPageFromToken(c.metaPageAccessToken);
+            if (discovered) {
+              pageId = discovered.pageId;
+              igId = discovered.igId;
+              igUsername = discovered.igUsername;
+            }
+          }
+
+          if (igId && igId === idStr) {
             const updates = {
-              metaInstagramAccountId: String(ig.id),
-              metaInstagramUsername: ig.username || '',
+              metaInstagramAccountId: igId,
+              ...(igUsername ? { metaInstagramUsername: igUsername } : {}),
+              ...(discovered
+                ? {
+                    metaPageId: discovered.pageId,
+                    metaPageName: discovered.pageName || c.metaPageName || '',
+                  }
+                : {}),
             };
             await BotConfig.updateOne({ _id: c._id }, { $set: updates });
             console.log(
-              `🩹 [Webhook] IG de la Fanpage ${c.metaPageId} (${c.ownerId}) completado: ${ig.id}`
+              `🩹 [Webhook] IG ${idStr} verificado en la Fanpage ${pageId}; cuenta ${c.ownerId} corregida`
             );
-            if (String(ig.id) === idStr) return { ...c, ...updates };
+            return { ...c, ...updates };
           }
         } catch {
           // Non-critical: try the next config.
@@ -214,7 +288,35 @@ const resolveTenantForEntry = async (platform, entryIds) => {
       );
       return null;
     }
-    if (configs.length === 1) return configs[0];
+    if (configs.length === 1) {
+      const match = configs[0];
+      // If the event matched only through the stored Instagram ID, make sure
+      // that ID really belongs to the config's Page. A stale ID (for example
+      // after the Instagram was changed) must not steal another account's DMs.
+      const matchedByPage = String(match.metaPageId || '') === id;
+      const matchedByIg = String(match.metaInstagramAccountId || '') === id;
+      if (
+        platform === 'instagram' &&
+        matchedByIg &&
+        !matchedByPage &&
+        match.metaPageId &&
+        match.metaPageAccessToken
+      ) {
+        const actualIg = await fetchActualPageIg(
+          match.metaPageId,
+          match.metaPageAccessToken
+        );
+        if (actualIg.id && actualIg.id !== id) {
+          console.warn(
+            `⚠️ [Webhook] La cuenta ${match.ownerId} tenía guardado el IG ${id}, pero su Fanpage ${match.metaPageId} está vinculada al IG ${actualIg.id}. Se buscará la cuenta correcta.`
+          );
+        } else {
+          return match;
+        }
+      } else {
+        return match;
+      }
+    }
   }
 
   // No direct match: try to heal missing identity fields on legacy configs.
@@ -279,6 +381,10 @@ const processWebhookEvent = async (body) => {
         console.log(
           `🔍 [IG entry=${entry.id}] changes=${(entry.changes || []).map((c) => c.field).join(',') || 'none'} messaging=${entry.messaging?.length || 0}`
         );
+        await BotConfig.updateOne(
+          { _id: config._id },
+          { $set: { metaLastWebhookAt: new Date(), metaLastWebhookKind: 'Instagram' } }
+        ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Instagram Comments & Messages delivered via "changes" array
@@ -327,6 +433,10 @@ const processWebhookEvent = async (body) => {
           );
           continue;
         }
+        await BotConfig.updateOne(
+          { _id: config._id },
+          { $set: { metaLastWebhookAt: new Date(), metaLastWebhookKind: 'Facebook' } }
+        ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Facebook Comments

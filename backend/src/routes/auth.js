@@ -127,7 +127,8 @@ const fetchGrantedPages = async (userAccessToken, limit = 100) => {
       console.warn(`⚠️ [Meta /me/accounts] ${data?.error?.message || res.status}`);
       return null;
     }
-    return mapGraphPages(Array.isArray(data?.data) ? data.data : []);
+    const mapped = mapGraphPages(Array.isArray(data?.data) ? data.data : []);
+    return await enrichPagesWithInstagram(mapped);
   } catch (err) {
     console.warn(`⚠️ [Meta /me/accounts] ${err.message}`);
     return null;
@@ -146,7 +147,7 @@ const syncOtherTenantPages = async (currentOwnerId, grantedPages) => {
       ownerId: { $ne: currentOwnerId },
       metaPageId: { $nin: ['', null] },
     })
-      .select('ownerId metaPageId metaPageName metaPageAccessToken metaInstagramAccountId')
+      .select('ownerId metaPageId metaPageName metaPageAccessToken metaInstagramAccountId metaAppId')
       .lean();
 
     for (const other of others) {
@@ -157,9 +158,18 @@ const syncOtherTenantPages = async (currentOwnerId, grantedPages) => {
           metaPageName: match.pageName,
           metaPageNeedsReconnect: false,
         };
-        if (match.instagramAccountId) {
-          updates.metaInstagramAccountId = match.instagramAccountId;
-          updates.metaInstagramUsername = match.instagramUsername;
+        let matchIgId = match.instagramAccountId || '';
+        let matchIgUsername = match.instagramUsername || '';
+        if (!matchIgId) {
+          const ig = await fetchPageInstagramAccount(match.pageId, match.pageAccessToken);
+          if (ig.id) {
+            matchIgId = ig.id;
+            matchIgUsername = ig.username || '';
+          }
+        }
+        if (matchIgId) {
+          updates.metaInstagramAccountId = matchIgId;
+          updates.metaInstagramUsername = matchIgUsername;
         }
         await BotConfig.updateOne({ _id: other._id }, { $set: updates });
         // Re-subscribe the app so webhooks keep arriving after the token refresh.
@@ -167,7 +177,8 @@ const syncOtherTenantPages = async (currentOwnerId, grantedPages) => {
           await subscribePageBestEffort(
             match.pageId,
             match.pageAccessToken,
-            match.instagramAccountId
+            matchIgId,
+            other.metaAppId || process.env.META_APP_ID || ''
           );
         }
         console.log(
@@ -244,6 +255,92 @@ const describePageAccessError = (error) => {
  */
 const igLookupCache = new Map();
 
+/**
+ * Reads the Instagram professional account linked to a Facebook Page using the
+ * Page token. Cached because Settings and webhook recovery call it often.
+ */
+const fetchPageInstagramAccount = async (
+  pageId,
+  pageAccessToken,
+  { force = false } = {}
+) => {
+  if (!pageId || !pageAccessToken) {
+    return { id: '', username: '', error: 'Falta la Fanpage o su token de acceso.' };
+  }
+
+  const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}`;
+  const cached = igLookupCache.get(cacheKey);
+  if (
+    !force &&
+    cached &&
+    Date.now() - cached.at < (cached.result.id ? 10 * 60 * 1000 : 60 * 1000)
+  ) {
+    return cached.result;
+  }
+
+  try {
+    const params = new URLSearchParams({
+      fields: 'instagram_business_account{id,username}',
+      access_token: pageAccessToken,
+    });
+    const res = await fetch(
+      `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}?${params.toString()}`
+    );
+    const data = await res.json();
+
+    if (!res.ok) {
+      const result = {
+        id: '',
+        username: '',
+        error: data?.error?.message || `HTTP ${res.status}`,
+      };
+      igLookupCache.set(cacheKey, { at: Date.now(), result });
+      return result;
+    }
+
+    const ig = data?.instagram_business_account;
+    const result = {
+      id: ig?.id ? String(ig.id) : '',
+      username: ig?.username || '',
+      error: ig?.id ? '' : 'La Fanpage no tiene una cuenta de Instagram profesional vinculada.',
+    };
+    igLookupCache.set(cacheKey, { at: Date.now(), result });
+    return result;
+  } catch (err) {
+    return { id: '', username: '', error: err.message };
+  }
+};
+
+/**
+ * Fills the Instagram ID/username for pages returned by /me/accounts when
+ * Meta did not include `instagram_business_account` (common with Business
+ * Portfolios). The Page token can read this directly.
+ */
+const enrichPagesWithInstagram = async (pages = []) => {
+  const targets = pages
+    .filter((p) => p?.pageId && p?.pageAccessToken && !p.instagramAccountId)
+    .slice(0, 10);
+  await Promise.all(
+    targets.map(async (p) => {
+      const ig = await fetchPageInstagramAccount(p.pageId, p.pageAccessToken);
+      if (ig.id) {
+        p.instagramAccountId = ig.id;
+        p.instagramUsername = ig.username || '';
+      }
+    })
+  );
+  return pages;
+};
+
+/**
+ * Legacy configs may have a Page token without metaPageId/metaInstagramAccountId
+ * (they were connected through environment variables). Completing those fields
+ * makes ownership visible to the conflict checks and keeps webhooks correctly
+ * routed instead of treating the Page as unowned.
+ *
+ * It also verifies the Instagram linked to the Page on every call (cached), so a
+ * missing or outdated IG ID is repaired automatically.
+ */
 const hydrateMetaIdentity = async (config) => {
   if (!config?.metaPageAccessToken) return config;
 
@@ -267,34 +364,38 @@ const hydrateMetaIdentity = async (config) => {
     }
   }
 
-  if (pageId && !config.metaInstagramAccountId) {
-    const cacheKey = `${pageId}:${config.metaPageAccessToken.slice(-16)}`;
-    const cached = igLookupCache.get(cacheKey);
-    const recentlyChecked = cached && Date.now() - cached.at < 30 * 60 * 1000;
+  if (pageId) {
+    // Always verify the real IG of the Page. This repairs legacy configs with an
+    // empty ID and accounts whose Instagram was changed after connecting.
+    const ig = await fetchPageInstagramAccount(pageId, config.metaPageAccessToken);
+    if (ig.id) {
+      if (String(ig.id) !== String(config.metaInstagramAccountId || '')) {
+        updates.metaInstagramAccountId = ig.id;
+      }
+      if ((ig.username || '') !== String(config.metaInstagramUsername || '')) {
+        updates.metaInstagramUsername = ig.username || '';
+      }
 
-    // Reuse the IG found in the stored page list before calling Graph.
-    const storedIg = (config.metaAvailablePages || []).find(
-      (p) => p.pageId === pageId && p.instagramAccountId
-    );
-    if (storedIg) {
-      updates.metaInstagramAccountId = storedIg.instagramAccountId;
-      updates.metaInstagramUsername = storedIg.instagramUsername || '';
-    } else if (!recentlyChecked) {
-      try {
-        const res = await fetch(
-          `${GRAPH_BASE_URL}/${pageId}?fields=instagram_business_account{id,username}&access_token=${encodeURIComponent(
-            config.metaPageAccessToken
-          )}`
-        );
-        const data = await res.json();
-        if (res.ok && data?.instagram_business_account?.id) {
-          updates.metaInstagramAccountId = data.instagram_business_account.id;
-          updates.metaInstagramUsername = data.instagram_business_account.username || '';
+      // Keep the stored page list in sync so the page selector and webhook
+      // recovery use the same Instagram ID.
+      const pages = config.metaAvailablePages || [];
+      const idx = pages.findIndex((p) => String(p.pageId) === String(pageId));
+      if (idx >= 0) {
+        const current = pages[idx];
+        if (
+          String(current.instagramAccountId || '') !== String(ig.id) ||
+          String(current.instagramUsername || '') !== String(ig.username || '')
+        ) {
+          const nextPages = pages.map((p, i) => {
+            const obj = typeof p.toObject === 'function' ? p.toObject() : { ...p };
+            if (i === idx) {
+              obj.instagramAccountId = ig.id;
+              obj.instagramUsername = ig.username || '';
+            }
+            return obj;
+          });
+          updates.metaAvailablePages = nextPages;
         }
-      } catch {
-        // Non-critical.
-      } finally {
-        igLookupCache.set(cacheKey, { at: Date.now() });
       }
     }
   }
@@ -314,26 +415,84 @@ const hydrateMetaIdentity = async (config) => {
 
 const subscriptionCache = new Map();
 
-const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = '') => {
+/**
+ * Reads which apps are subscribed to a Page/IG and which webhook fields each
+ * one has. Used to detect a connection that exists on paper but is not
+ * actually receiving messages/comments from Meta.
+ */
+const readSubscribedApps = async (objectId, accessToken) => {
+  try {
+    const params = new URLSearchParams({ access_token: accessToken });
+    const res = await fetch(
+      `${GRAPH_BASE_URL}/${encodeURIComponent(objectId)}/subscribed_apps?${params.toString()}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        fields: [],
+        apps: [],
+        error: data?.error?.message || `HTTP ${res.status}`,
+      };
+    }
+    const apps = Array.isArray(data.data) ? data.data : [];
+    const fields = [...new Set(apps.flatMap((a) => a.subscribed_fields || []))];
+    return { ok: true, fields, apps, error: '' };
+  } catch (err) {
+    return { ok: false, fields: [], apps: [], error: err.message };
+  }
+};
+
+/**
+ * Subscribes the Page (and its Instagram account when possible) to the app's
+ * webhooks. Returns the actual subscribed fields so Settings can tell the user
+ * whether `messages` (DMs) and `feed` (comments) are really active.
+ */
+const subscribePageBestEffort = async (
+  pageId,
+  pageAccessToken,
+  igAccountId = '',
+  appId = '',
+  { force = false } = {}
+) => {
   if (!pageId || !pageAccessToken) {
     return {
       pageOk: false,
       pageError: 'Falta la Fanpage o su token de acceso.',
+      pageFields: [],
+      pageFieldsError: '',
+      pageHasMessages: false,
+      pageHasFeed: false,
       igOk: false,
       igError: '',
+      igFields: [],
+      igFieldsError: '',
+      igHasMessages: false,
     };
   }
 
   const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}:${igAccountId || ''}`;
   const cached = subscriptionCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+  if (!force && cached && Date.now() - cached.at < 10 * 60 * 1000) {
     return cached.result;
   }
 
-  const result = { pageOk: false, pageError: '', igOk: false, igError: '' };
+  const result = {
+    pageOk: false,
+    pageError: '',
+    pageFields: [],
+    pageFieldsError: '',
+    pageHasMessages: false,
+    pageHasFeed: false,
+    igOk: false,
+    igError: '',
+    igFields: [],
+    igFieldsError: '',
+    igHasMessages: false,
+  };
 
   try {
-    const url = `${GRAPH_BASE_URL}/${pageId}/subscribed_apps`;
+    const url = `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}/subscribed_apps`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -355,9 +514,19 @@ const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = ''
     console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
   }
 
+  const pageSubs = await readSubscribedApps(pageId, pageAccessToken);
+  result.pageFieldsError = pageSubs.error;
+  if (pageSubs.ok) {
+    const ourApp =
+      (appId && pageSubs.apps.find((a) => String(a.id) === String(appId))) || null;
+    result.pageFields = ourApp ? ourApp.subscribed_fields || [] : pageSubs.fields;
+    result.pageHasMessages = result.pageFields.includes('messages');
+    result.pageHasFeed = result.pageFields.includes('feed');
+  }
+
   if (igAccountId) {
     try {
-      const igUrl = `${GRAPH_BASE_URL}/${igAccountId}/subscribed_apps`;
+      const igUrl = `${GRAPH_BASE_URL}/${encodeURIComponent(igAccountId)}/subscribed_apps`;
       const igRes = await fetch(igUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -378,10 +547,275 @@ const subscribePageBestEffort = async (pageId, pageAccessToken, igAccountId = ''
       result.igError = err.message;
       console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
     }
+
+    const igSubs = await readSubscribedApps(igAccountId, pageAccessToken);
+    result.igFieldsError = igSubs.error;
+    if (igSubs.ok) {
+      const ourApp =
+        (appId && igSubs.apps.find((a) => String(a.id) === String(appId))) || null;
+      result.igFields = ourApp ? ourApp.subscribed_fields || [] : igSubs.fields;
+      result.igHasMessages = result.igFields.includes('messages');
+    }
   }
 
   subscriptionCache.set(cacheKey, { at: Date.now(), result });
   return result;
+};
+
+/**
+ * Reads the app-level webhook configuration from Meta (object "page" for
+ * Facebook and "instagram" for Instagram). Needs the app access token
+ * `appId|appSecret`; no user token is involved.
+ */
+const getAppWebhookSubscriptions = async (appId, appSecret) => {
+  if (!appId || !appSecret) {
+    return {
+      ok: false,
+      error: 'Falta el App ID o el App Secret de Meta en el servidor.',
+      objects: {},
+    };
+  }
+
+  try {
+    const token = `${appId}|${appSecret}`;
+    const res = await fetch(
+      `${GRAPH_BASE_URL}/${encodeURIComponent(appId)}/subscriptions?access_token=${encodeURIComponent(
+        token
+      )}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error?.message || `HTTP ${res.status}`,
+        objects: {},
+      };
+    }
+
+    const objects = {};
+    for (const entry of Array.isArray(data.data) ? data.data : []) {
+      if (!entry?.object) continue;
+      objects[entry.object] = {
+        active: entry.active !== false,
+        callbackUrl: entry.callback_url || '',
+        fields: (entry.fields || []).map((f) => f.name).filter(Boolean),
+      };
+    }
+    return { ok: true, error: '', objects };
+  } catch (err) {
+    return { ok: false, error: err.message, objects: {} };
+  }
+};
+
+/**
+ * Full connection check for Settings: verifies Page access, the Instagram
+ * linked to the Page, the Page/IG/app webhook subscriptions and the last
+ * webhook received. Also repairs what can be repaired automatically
+ * (missing IG ID, webhook subscription).
+ */
+const diagnoseMetaConnection = async (req, config) => {
+  const warnings = [];
+  const notes = [];
+  const repaired = [];
+
+  const appId = config.metaAppId || process.env.META_APP_ID || '';
+  const appSecret = config.metaAppSecret || process.env.META_APP_SECRET || '';
+
+  const beforePageId = String(config.metaPageId || '');
+  const beforeIgId = String(config.metaInstagramAccountId || '');
+
+  await hydrateMetaIdentity(config);
+
+  const pageId = String(config.metaPageId || '');
+  const pageName = config.metaPageName || '';
+  const pageToken = String(config.metaPageAccessToken || '');
+  const storedIgId = String(config.metaInstagramAccountId || '');
+  const storedIgUsername = config.metaInstagramUsername || '';
+
+  if (String(config.metaPageId || '') !== beforePageId) {
+    repaired.push('Se recuperó la Fanpage guardada en la configuración.');
+  }
+  if (String(config.metaInstagramAccountId || '') !== beforeIgId) {
+    repaired.push(
+      `Se actualizó el Instagram vinculado a ${
+        config.metaInstagramUsername
+          ? `@${config.metaInstagramUsername}`
+          : beforeIgId || 'la Fanpage'
+      }.`
+    );
+  }
+
+  // 1) Page access
+  let pageAccessError = null;
+  if (!pageId || !pageToken) {
+    warnings.push(
+      'Esta cuenta no tiene una Fanpage conectada. Pulsa "Conectar con Facebook" y deja marcadas TODAS tus páginas.'
+    );
+  } else {
+    const rawAccessError = await validatePageAccess(pageId, pageToken);
+    if (rawAccessError) {
+      pageAccessError = describePageAccessError(rawAccessError);
+      warnings.push(pageAccessError);
+    }
+  }
+
+  // 2) Instagram linked to the Page
+  let igLookup = { id: '', username: '', error: '' };
+  if (pageId && pageToken) {
+    igLookup = await fetchPageInstagramAccount(pageId, pageToken, { force: true });
+    if (igLookup.id && String(config.metaInstagramAccountId || '') !== igLookup.id) {
+      const igUpdates = {
+        metaInstagramAccountId: igLookup.id,
+        metaInstagramUsername: igLookup.username || '',
+      };
+      await BotConfig.updateOne({ _id: config._id }, { $set: igUpdates });
+      config.set(igUpdates);
+      repaired.push(
+        `Se actualizó el Instagram vinculado a ${
+          igLookup.username ? `@${igLookup.username}` : igLookup.id
+        }.`
+      );
+    }
+    if (!igLookup.id) {
+      warnings.push(
+        igLookup.error && !/no tiene una cuenta de Instagram/i.test(igLookup.error)
+          ? `No se pudo leer el Instagram vinculado a la Fanpage: ${igLookup.error}`
+          : `La Fanpage "${pageName || pageId}" no tiene una cuenta de Instagram profesional vinculada. Entra a Meta Business Suite > Configuración > Cuentas de Instagram, vincúlala a esta Fanpage y vuelve a pulsar "Revisar conexión". Sin ese vínculo Meta no entrega los DMs de Instagram a la app.`
+      );
+    } else if (storedIgId && storedIgId !== igLookup.id) {
+      notes.push(
+        `El Instagram real de la Fanpage es @${igLookup.username || igLookup.id}; se corrigió el ID guardado anteriormente.`
+      );
+    }
+  }
+
+  // 3) Subscribe and read the actual webhook fields
+  let sub = null;
+  if (pageId && pageToken) {
+    sub = await subscribePageBestEffort(
+      pageId,
+      pageToken,
+      igLookup.id || storedIgId,
+      appId,
+      { force: true }
+    );
+
+    if (!sub.pageOk && sub.pageError) {
+      warnings.push(`No se pudo activar el webhook de la Fanpage: ${sub.pageError}`);
+    } else if (!sub.pageFieldsError && !sub.pageHasMessages) {
+      warnings.push(
+        'La Fanpage está conectada, pero no está suscrita al campo "messages" (DMs). Meta no enviará los mensajes de Instagram/Facebook hasta activarlo.'
+      );
+    }
+    if (!sub.pageFieldsError && !sub.pageHasFeed) {
+      notes.push(
+        'La Fanpage no está suscrita al campo "feed"; los comentarios de Facebook podrían no llegar.'
+      );
+    }
+    if (sub.pageFieldsError) {
+      notes.push(`No se pudieron leer los campos suscritos de la Fanpage: ${sub.pageFieldsError}`);
+    }
+
+    if (igLookup.id || storedIgId) {
+      if (!sub.igOk && sub.igError) {
+        notes.push(
+          `No se pudo suscribir la cuenta de Instagram directamente (${sub.igError}). Si la Fanpage sí está suscrita a "messages", los DMs de Instagram deberían llegar igual.`
+        );
+      }
+      if (sub.igOk && !sub.igFieldsError && !sub.igHasMessages) {
+        notes.push(
+          'La cuenta de Instagram no muestra el campo "messages" en su suscripción directa.'
+        );
+      }
+    }
+  }
+
+  // 4) App-level webhooks configured in the Meta App Dashboard
+  const appWebhooks = await getAppWebhookSubscriptions(appId, appSecret);
+  const expectedCallbackUrl = `${getBackendBaseUrl(req)}/api/webhook`;
+  const normalizeUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+
+  if (!appWebhooks.ok) {
+    notes.push(`No se pudo verificar la configuración de webhooks de la app: ${appWebhooks.error}`);
+  } else {
+    for (const object of ['page', 'instagram']) {
+      const entry = appWebhooks.objects[object];
+      if (!entry) {
+        warnings.push(
+          `La app de Meta no tiene configurado el webhook para "${object}". En Meta for Developers > Webhooks agrega la URL ${expectedCallbackUrl} y suscribe los campos "messages" y (para page) "feed".`
+        );
+        continue;
+      }
+      if (!entry.active) {
+        warnings.push(`El webhook de la app para "${object}" está desactivado en Meta.`);
+      }
+      if (
+        entry.callbackUrl &&
+        normalizeUrl(entry.callbackUrl) !== normalizeUrl(expectedCallbackUrl)
+      ) {
+        warnings.push(
+          `La URL de webhook de la app para "${object}" es ${entry.callbackUrl}, pero este servidor espera ${expectedCallbackUrl}.`
+        );
+      }
+      if (!entry.fields.includes('messages')) {
+        notes.push(`La suscripción de la app para "${object}" no incluye el campo "messages".`);
+      }
+    }
+  }
+
+  // 5) Last webhook received for this account
+  if (!config.metaLastWebhookAt) {
+    warnings.push(
+      'Meta no ha enviado ningún evento a esta cuenta desde que se activó el diagnóstico. Si envías un DM y sigue apareciendo aquí, el webhook no está llegando a la app o está apuntando a otra Fanpage/Instagram.'
+    );
+  }
+
+  return {
+    ok: warnings.length === 0,
+    page: {
+      id: pageId || null,
+      name: pageName || null,
+      accessOk: Boolean(pageId && pageToken && !pageAccessError),
+      accessError: pageAccessError,
+    },
+    instagram: {
+      linked: Boolean(igLookup.id),
+      linkedId: igLookup.id || null,
+      linkedUsername: igLookup.username || null,
+      storedId: storedIgId || null,
+      storedUsername: storedIgUsername || null,
+      lookupError: igLookup.error || null,
+    },
+    pageWebhooks: sub
+      ? {
+          subscribed: sub.pageOk,
+          hasMessages: sub.pageHasMessages,
+          hasFeed: sub.pageHasFeed,
+          fields: sub.pageFields,
+          error: sub.pageError || sub.pageFieldsError || null,
+        }
+      : null,
+    instagramWebhooks:
+      sub && (igLookup.id || storedIgId)
+        ? {
+            subscribed: sub.igOk,
+            hasMessages: sub.igHasMessages,
+            fields: sub.igFields,
+            error: sub.igError || sub.igFieldsError || null,
+          }
+        : null,
+    appWebhooks: {
+      ok: appWebhooks.ok,
+      error: appWebhooks.error || null,
+      expectedCallbackUrl,
+      objects: appWebhooks.objects,
+    },
+    lastWebhookAt: config.metaLastWebhookAt || null,
+    lastWebhookKind: config.metaLastWebhookKind || '',
+    repaired,
+    notes,
+    warnings,
+  };
 };
 
 const validate = (req, res, next) => {
@@ -529,24 +963,54 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
     );
     const pageAccessError = describePageAccessError(rawPageAccessError);
 
+    // Read the Instagram really linked to the Page (cached) so Settings can
+    // show a clear warning when the Page exists but its IG is not connected.
+    const pageIg =
+      config.metaPageId && config.metaPageAccessToken
+        ? await fetchPageInstagramAccount(config.metaPageId, config.metaPageAccessToken)
+        : { id: '', username: '', error: '' };
+    const instagramLinkWarning =
+      config.metaPageId && config.metaPageAccessToken && !pageIg.id
+        ? pageIg.error && !/no tiene una cuenta de Instagram/i.test(pageIg.error)
+          ? `No se pudo confirmar el Instagram vinculado a esta Fanpage: ${pageIg.error}`
+          : 'Esta Fanpage no tiene una cuenta de Instagram profesional vinculada. Vincúlala en Meta Business Suite > Configuración > Cuentas de Instagram para recibir y responder DMs de Instagram.'
+        : null;
+
     // Self-heal missing webhook subscriptions (e.g. an account whose Page/IG
     // was connected before the app subscribed it) and surface any failure.
     let webhookWarning = null;
+    const webhookNotes = [];
     if (config.metaPageId && config.metaPageAccessToken) {
       const sub = await subscribePageBestEffort(
         config.metaPageId,
         config.metaPageAccessToken,
-        config.metaInstagramAccountId
+        config.metaInstagramAccountId,
+        appId
       );
       const errors = [];
       if (!sub.pageOk && sub.pageError) errors.push(`Fanpage: ${sub.pageError}`);
+      else if (!sub.pageFieldsError && !sub.pageHasMessages) {
+        errors.push('la Fanpage no está suscrita al campo "messages" (DMs)');
+      }
+      if (!sub.pageFieldsError && !sub.pageHasFeed) {
+        webhookNotes.push(
+          'La Fanpage no está suscrita al campo "feed"; los comentarios de Facebook podrían no llegar.'
+        );
+      }
+      if (sub.pageFieldsError) {
+        webhookNotes.push(
+          `No se pudieron leer los campos suscritos de la Fanpage: ${sub.pageFieldsError}`
+        );
+      }
       if (config.metaInstagramAccountId && !sub.igOk && sub.igError) {
-        errors.push(`Instagram: ${sub.igError}`);
+        webhookNotes.push(
+          `No se pudo suscribir Instagram directamente (${sub.igError}); si la Fanpage está suscrita a "messages", los DMs de Instagram deberían llegar igual.`
+        );
       }
       if (errors.length > 0) {
         webhookWarning = `No se pudieron activar los webhooks de mensajes/comentarios (${errors.join(
           ' | '
-        )}). Pulsa "Reconectar cuenta" dejando TODAS las páginas marcadas.`;
+        )}). Pulsa "Reconectar cuenta" dejando TODAS las páginas marcadas o usa "Revisar conexión".`;
       }
     }
 
@@ -570,7 +1034,17 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         },
         pageConflict: conflict ? describePageConflict(conflict) : null,
         pageAccessError,
+        instagramLink: {
+          linked: Boolean(pageIg.id),
+          id: pageIg.id || null,
+          username: pageIg.username || config.metaInstagramUsername || null,
+          error: pageIg.error || null,
+        },
+        instagramLinkWarning,
         webhookWarning,
+        webhookNotes,
+        lastWebhookAt: config.metaLastWebhookAt || null,
+        lastWebhookKind: config.metaLastWebhookKind || null,
         needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
@@ -599,6 +1073,17 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         },
       },
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /meta/diagnose ──────────────────────────────────────────────────────
+router.post('/meta/diagnose', requireAuth, async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    const diagnostic = await diagnoseMetaConnection(req, config);
+    res.json({ success: true, data: diagnostic });
   } catch (error) {
     next(error);
   }
@@ -933,6 +1418,11 @@ router.get('/meta/callback', async (req, res) => {
       );
     }
 
+    // Some Business Portfolios do not return instagram_business_account in
+    // /me/accounts. Ask each Page directly so Instagram is linked and
+    // subscribable from the start (otherwise IG DMs cannot be routed).
+    await enrichPagesWithInstagram(pages);
+
     // 4. Link the page/IG to this platform account only if it is not already
     //    linked to another account. All businesses can share the same Facebook
     //    login, but each Fanpage/Instagram must belong to a single account.
@@ -1012,6 +1502,17 @@ router.get('/meta/callback', async (req, res) => {
       );
     }
 
+    if (!selectedPage.instagramAccountId && selectedPage.pageAccessToken) {
+      const ig = await fetchPageInstagramAccount(
+        selectedPage.pageId,
+        selectedPage.pageAccessToken
+      );
+      if (ig.id) {
+        selectedPage.instagramAccountId = ig.id;
+        selectedPage.instagramUsername = ig.username || '';
+      }
+    }
+
     await BotConfig.findOneAndUpdate(
       { ownerId: stateEntry.ownerId },
       {
@@ -1044,7 +1545,8 @@ router.get('/meta/callback', async (req, res) => {
       await subscribePageBestEffort(
         selectedPage.pageId,
         selectedPage.pageAccessToken,
-        selectedPage.instagramAccountId
+        selectedPage.instagramAccountId,
+        appId
       );
     }
 
@@ -1093,6 +1595,14 @@ router.post(
         });
       }
 
+      if (!chosen.instagramAccountId && chosen.pageAccessToken) {
+        const ig = await fetchPageInstagramAccount(chosen.pageId, chosen.pageAccessToken);
+        if (ig.id) {
+          chosen.instagramAccountId = ig.id;
+          chosen.instagramUsername = ig.username || '';
+        }
+      }
+
       const conflict = await findPageConflict(req.user.id, {
         pageId: chosen.pageId,
         instagramAccountId: chosen.instagramAccountId,
@@ -1124,7 +1634,8 @@ router.post(
         await subscribePageBestEffort(
           chosen.pageId,
           chosen.pageAccessToken,
-          chosen.instagramAccountId
+          chosen.instagramAccountId,
+          config.metaAppId || process.env.META_APP_ID || ''
         );
       }
 
