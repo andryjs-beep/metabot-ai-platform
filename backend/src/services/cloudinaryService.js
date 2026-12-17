@@ -24,10 +24,30 @@ cloudinary.config({
 export const uploadImage = async (filePath, folder = 'metabot') => {
   const result = await cloudinary.uploader.upload(filePath, {
     folder,
-    resource_type: 'auto',
+    resource_type: 'image',
   });
   return { url: result.secure_url, publicId: result.public_id };
 };
+
+/** Upload an in-memory image buffer (e.g. a multipart form upload). */
+export const uploadImageBuffer = (buffer, folder = 'metabot') =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        resource_type: 'image',
+        allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        if (!result?.secure_url || !result?.public_id) {
+          return reject(new Error('Cloudinary no devolvió la imagen subida.'));
+        }
+        resolve({ url: result.secure_url, publicId: result.public_id });
+      }
+    );
+    stream.end(buffer);
+  });
 
 /**
  * Upload an image from a remote URL to Cloudinary.

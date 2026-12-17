@@ -20,7 +20,7 @@ const botConfigSchema = new mongoose.Schema(
     systemPrompt: {
       type: String,
       default:
-        'Eres un asistente amable y profesional. Responde de manera clara, concisa y útil. Si no sabes algo, dilo honestamente.',
+        'Eres un asistente de ventas amable y profesional. Responde de forma clara y concisa. Usa únicamente la información de este negocio y su catálogo. No inventes productos, precios, disponibilidad, políticas ni condiciones; si falta un dato, pregunta o indica que lo confirmarás.',
     },
 
     // Which AI provider to use

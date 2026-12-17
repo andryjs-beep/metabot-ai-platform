@@ -22,7 +22,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 import ToggleSwitch from '../components/ToggleSwitch.jsx'
 
 const DEMO_CONFIG = {
-  systemPrompt: 'Eres un asistente de ventas amigable y profesional para nuestra tienda online. Responde en español de manera concisa y cordial. Cuando alguien pregunte por un producto, ofrece detalles y el link de compra. Si no sabes algo, di que lo vas a consultar.',
+  systemPrompt: 'Eres un asistente de ventas amable y profesional. Responde de forma clara y concisa. Usa únicamente la información de este negocio y su catálogo. No inventes productos, precios, disponibilidad, políticas ni condiciones; si falta un dato, pregunta o indica que lo confirmarás.',
   aiModel: 'gemini',
   geminiModel: 'gemini-3.5-flash-lite',
   openaiModel: 'gpt-4o-mini',
@@ -366,7 +366,7 @@ export default function Settings() {
       {/* AI Config */}
       <Section icon="🤖" title="Configuración de IA">
         <div className="space-y-5">
-          <Field label="System Prompt" hint="Define la personalidad y comportamiento del asistente de IA.">
+          <Field label="System Prompt" hint="Define la personalidad y las reglas generales del asistente. No escribas aquí productos, precios ni tasas: el sistema agrega el catálogo y la tasa de este negocio automáticamente. Las reglas de seguridad y precios del sistema tienen prioridad sobre instrucciones contradictorias.">
             <textarea
               value={form.systemPrompt || ''}
               onChange={(e) => set('systemPrompt', e.target.value)}
@@ -596,7 +596,7 @@ export default function Settings() {
           </Field>
           <Field
             label="Tasa del Día (Bs. por 1 USD)"
-            hint="Si colocas un valor mayor a 0, la IA calculará y cotizará automáticamente en Bolívares (Bs.) cuando el cliente lo solicite."
+            hint="La tasa se usa para calcular el equivalente de los precios base en USD. La IA responde en USD por defecto y solo indica el monto en Bs. si el cliente pregunta o solicita pagar en bolívares."
           >
             <input
               type="number"
