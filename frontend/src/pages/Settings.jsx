@@ -1128,15 +1128,15 @@ export default function Settings() {
                   />
                   <DiagItem
                     ok={Boolean(
-                      diagnostic.pageWebhooks?.hasMessages ||
-                        diagnostic.instagramWebhooks?.hasMessages
+                      (diagnostic.instagramWebhooks?.hasMessages || diagnostic.pageWebhooks?.hasMessages) &&
+                        (diagnostic.instagramWebhooks?.hasPostbacks || diagnostic.pageWebhooks?.hasPostbacks)
                     )}
-                    label="Webhook Instagram (DMs)"
+                    label="Webhook Instagram (DMs y clics de botones)"
                     value={
                       diagnostic.instagramWebhooks?.fields?.length
                         ? diagnostic.instagramWebhooks.fields.join(', ')
                         : diagnostic.pageWebhooks?.hasMessages
-                          ? 'Usa la suscripción de la Fanpage'
+                          ? `Usa la suscripción de la Fanpage${diagnostic.pageWebhooks?.hasPostbacks ? ' (incluye postbacks)' : ' (sin postbacks)'}`
                           : diagnostic.instagramWebhooks?.error || 'Sin datos'
                     }
                   />

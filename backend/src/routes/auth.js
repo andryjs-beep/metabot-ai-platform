@@ -466,12 +466,14 @@ const subscribePageBestEffort = async (
       pageFields: [],
       pageFieldsError: '',
       pageHasMessages: false,
+      pageHasPostbacks: false,
       pageHasFeed: false,
       igOk: false,
       igError: '',
       igFields: [],
       igFieldsError: '',
       igHasMessages: false,
+      igHasPostbacks: false,
     };
   }
 
@@ -487,12 +489,14 @@ const subscribePageBestEffort = async (
     pageFields: [],
     pageFieldsError: '',
     pageHasMessages: false,
+    pageHasPostbacks: false,
     pageHasFeed: false,
     igOk: false,
     igError: '',
     igFields: [],
     igFieldsError: '',
     igHasMessages: false,
+    igHasPostbacks: false,
   };
 
   try {
@@ -525,6 +529,7 @@ const subscribePageBestEffort = async (
       (appId && pageSubs.apps.find((a) => String(a.id) === String(appId))) || null;
     result.pageFields = ourApp ? ourApp.subscribed_fields || [] : pageSubs.fields;
     result.pageHasMessages = result.pageFields.includes('messages');
+    result.pageHasPostbacks = result.pageFields.includes('messaging_postbacks');
     result.pageHasFeed = result.pageFields.includes('feed');
   }
 
@@ -535,7 +540,7 @@ const subscribePageBestEffort = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          subscribed_fields: ['comments', 'messages'],
+          subscribed_fields: ['comments', 'messages', 'messaging_postbacks'],
           access_token: pageAccessToken,
         }),
       });
@@ -559,6 +564,7 @@ const subscribePageBestEffort = async (
         (appId && igSubs.apps.find((a) => String(a.id) === String(appId))) || null;
       result.igFields = ourApp ? ourApp.subscribed_fields || [] : igSubs.fields;
       result.igHasMessages = result.igFields.includes('messages');
+      result.igHasPostbacks = result.igFields.includes('messaging_postbacks');
     }
   }
 
@@ -764,6 +770,9 @@ const diagnoseMetaConnection = async (req, config) => {
         'La Fanpage no está suscrita al campo "feed"; los comentarios de Facebook podrían no llegar.'
       );
     }
+    if (!sub.pageFieldsError && !sub.pageHasPostbacks) {
+      notes.push('La Fanpage no muestra el campo "messaging_postbacks"; los clics en botones de Messenger pueden no llegar.');
+    }
     if (sub.pageFieldsError) {
       notes.push(`No se pudieron leer los campos suscritos de la Fanpage: ${sub.pageFieldsError}`);
     }
@@ -777,6 +786,11 @@ const diagnoseMetaConnection = async (req, config) => {
       if (sub.igOk && !sub.igFieldsError && !sub.igHasMessages) {
         notes.push(
           'La cuenta de Instagram no muestra el campo "messages" en su suscripción directa.'
+        );
+      }
+      if (sub.igOk && !sub.igFieldsError && !sub.igHasPostbacks) {
+        notes.push(
+          'La cuenta de Instagram no muestra "messaging_postbacks". Los clics en botones del flujo pueden no llegar; pulsa "Revisar conexión" para intentar suscribirlos.'
         );
       }
     }
@@ -812,6 +826,9 @@ const diagnoseMetaConnection = async (req, config) => {
       if (!entry.fields.includes('messages')) {
         notes.push(`La suscripción de la app para "${object}" no incluye el campo "messages".`);
       }
+      if (object === 'instagram' && !entry.fields.includes('messaging_postbacks')) {
+        notes.push('El webhook de Instagram de la app no incluye "messaging_postbacks"; Meta puede enviar el DM inicial sin notificar el clic del botón. Activa ese campo en Meta for Developers > Webhooks > Instagram.');
+      }
     }
   }
 
@@ -842,6 +859,7 @@ const diagnoseMetaConnection = async (req, config) => {
       ? {
           subscribed: sub.pageOk,
           hasMessages: sub.pageHasMessages,
+          hasPostbacks: sub.pageHasPostbacks,
           hasFeed: sub.pageHasFeed,
           fields: sub.pageFields,
           error: sub.pageError || sub.pageFieldsError || null,
@@ -852,6 +870,7 @@ const diagnoseMetaConnection = async (req, config) => {
         ? {
             subscribed: sub.igOk,
             hasMessages: sub.igHasMessages,
+            hasPostbacks: sub.igHasPostbacks,
             fields: sub.igFields,
             error: sub.igError || sub.igFieldsError || null,
           }
@@ -1060,6 +1079,10 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
       if (config.metaInstagramAccountId && !sub.igOk && sub.igError) {
         webhookNotes.push(
           `No se pudo suscribir Instagram directamente (${sub.igError}); si la Fanpage está suscrita a "messages", los DMs de Instagram deberían llegar igual.`
+        );
+      } else if (config.metaInstagramAccountId && !sub.igFieldsError && !sub.igHasPostbacks) {
+        webhookNotes.push(
+          'Instagram no está suscrito a messaging_postbacks. Pulsa “Revisar conexión” y, si el campo sigue faltando, activa messaging_postbacks en Meta for Developers > Webhooks > Instagram.'
         );
       }
       if (errors.length > 0) {
