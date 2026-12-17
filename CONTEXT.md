@@ -9,7 +9,7 @@ Plataforma personal impulsada por IA para gestionar **Instagram y Facebook** (y 
 - Responder comentarios automáticamente con IA o con flujos configurables.
 - Responder DMs con IA conversacional y memoria de historial por usuario.
 - Enviar catálogos de productos (con imágenes alojadas en Cloudinary).
-- **Automatizaciones tipo ManyChat por publicación**: seleccionar cualquier post de IG o FB, configurar hasta **10 respuestas públicas rotativas** (anti-spam de Meta), disparar un **DM automático con botón interactivo** (ej. *"HAZ CLIC AQUÍ PARA ENVIARTE EL CATÁLOGO"*) que al presionarse envía el link/catálogo, y activar/desactivar la IA por cada publicación.
+- **Automatizaciones tipo ManyChat por publicación**: seleccionar cualquier post de IG o FB, configurar hasta **10 respuestas públicas rotativas** (anti-spam de Meta), disparar un **DM automático con botón interactivo** (ej. *"VER CATÁLOGO"*, máximo 20 caracteres) que al presionarse envía el link/catálogo, y activar/desactivar la IA por cada publicación.
 
 ---
 

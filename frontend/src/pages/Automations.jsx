@@ -59,7 +59,7 @@ const DEFAULT_FLOW = {
   dmFlow: {
     enabled: true,
     initialMessage: '¡Hola! 👋 Gracias por comentar nuestra publicación. Toca el botón de abajo para enviarte el catálogo completo:',
-    buttonText: 'HAZ CLIC AQUÍ PARA ENVIARTE EL CATÁLOGO',
+    buttonText: 'VER CATÁLOGO',
     followUpMessage: '📦 ¡Aquí tienes nuestro catálogo actualizado! Si tienes alguna duda, pregúntame por aquí.',
     catalogUrl: 'https://mitienda.com/catalogo',
   },
@@ -131,7 +131,7 @@ export default function Automations() {
         dmFlow: {
           enabled: existing.dmFlow?.enabled ?? true,
           initialMessage: existing.dmFlow?.initialMessage || DEFAULT_FLOW.dmFlow.initialMessage,
-          buttonText: existing.dmFlow?.buttonText || DEFAULT_FLOW.dmFlow.buttonText,
+          buttonText: (existing.dmFlow?.buttonText || DEFAULT_FLOW.dmFlow.buttonText).slice(0, 20),
           followUpMessage: existing.dmFlow?.followUpMessage || DEFAULT_FLOW.dmFlow.followUpMessage,
           catalogUrl: existing.dmFlow?.catalogUrl || '',
         },
@@ -567,10 +567,20 @@ export default function Automations() {
                         </label>
                         <input
                           value={flow.dmFlow.buttonText}
-                          onChange={(e) => setDmField('buttonText', e.target.value)}
-                          placeholder="HAZ CLIC AQUÍ PARA ENVIARTE EL CATÁLOGO"
+                          onChange={(e) => setDmField('buttonText', e.target.value.slice(0, 20))}
+                          maxLength={20}
+                          placeholder="VER CATÁLOGO"
                           className="w-full px-3 py-2 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50/40 dark:bg-purple-900/10 text-sm font-medium text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
                         />
+                        <p
+                          className={`mt-1 text-[11px] ${
+                            (flow.dmFlow.buttonText || '').length > 20
+                              ? 'text-red-500'
+                              : 'text-gray-400'
+                          }`}
+                        >
+                          Meta permite máximo 20 caracteres ({(flow.dmFlow.buttonText || '').length}/20).
+                        </p>
                       </div>
 
                       <div className="flex justify-center">

@@ -73,6 +73,10 @@ const globalApiLimiter = rateLimit({
   max: 200,
   standardHeaders: true,
   legacyHeaders: false,
+  // Meta webhooks must never be throttled: a 429 makes Meta retry (or disable
+  // the subscription) and real comments/DMs would be lost during busy periods.
+  // The endpoint is already protected by the X-Hub-Signature-256 verification.
+  skip: (req) => req.path.startsWith('/webhook'),
   message: { success: false, error: 'Demasiadas peticiones. Intenta de nuevo en unos minutos.' },
 });
 

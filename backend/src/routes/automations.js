@@ -38,6 +38,17 @@ const describeMetaError = (platform, message = '') => {
   return `${platform}: ${message}`;
 };
 
+// Meta limits interactive button titles to 20 characters, so every flow saved
+// from the API is normalized (the UI also enforces the same limit).
+const normalizeDmFlow = (dmFlow) => {
+  if (!dmFlow || typeof dmFlow !== 'object' || Array.isArray(dmFlow)) return {};
+  const normalized = { ...dmFlow };
+  if (normalized.buttonText !== undefined) {
+    normalized.buttonText = String(normalized.buttonText ?? '').trim().slice(0, 20);
+  }
+  return normalized;
+};
+
 // ─── GET /posts — Fetch live Instagram & Facebook posts ───────────────────────
 router.get('/posts', async (req, res) => {
   const platform = req.query.platform || 'all';
@@ -310,7 +321,7 @@ router.post(
             triggerType: triggerType || 'all',
             keywords: Array.isArray(keywords) ? keywords.map((k) => k.trim()).filter(Boolean) : [],
             commentReplies: cleanReplies,
-            dmFlow: dmFlow || {},
+            dmFlow: normalizeDmFlow(dmFlow),
           },
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -353,7 +364,7 @@ router.post(
               triggerType: flow.triggerType || 'all',
               keywords: Array.isArray(flow.keywords) ? flow.keywords : [],
               commentReplies: cleanReplies,
-              dmFlow: flow.dmFlow || {},
+              dmFlow: normalizeDmFlow(flow.dmFlow),
             },
             $setOnInsert: {
               ownerId: req.user.id,
@@ -399,7 +410,9 @@ router.put(
           updates[field] =
             field === 'commentReplies'
               ? req.body[field].map((r) => String(r).trim()).filter(Boolean).slice(0, 10)
-              : req.body[field];
+              : field === 'dmFlow'
+                ? normalizeDmFlow(req.body[field])
+                : req.body[field];
         }
       }
 

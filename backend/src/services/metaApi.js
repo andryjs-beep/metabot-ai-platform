@@ -180,7 +180,7 @@ export const replyToFacebookComment = async (commentId, message) => {
  *
  * @param {string|object} recipient   - User ID string or `{ comment_id: '...' }`
  * @param {string} text               - Message body text
- * @param {string} buttonText         - Label on the clickable button (max 20-80 chars)
+ * @param {string} buttonText         - Label on the clickable button (Meta allows max 20 chars)
  * @param {string} payload            - Postback payload returned when user clicks
  * @param {string} platform           - 'instagram' | 'facebook'
  */
@@ -194,7 +194,11 @@ export const sendButtonDM = async (
   const recipientObj =
     typeof recipient === 'string' ? { id: recipient } : recipient;
 
-  const messagePayload = buttonText
+  // Meta rejects button titles longer than 20 characters (error #100), so the
+  // title is always hard-truncated. The full label is kept in the message text.
+  const buttonTitle = String(buttonText || '').trim().slice(0, 20);
+
+  const messagePayload = buttonTitle
     ? {
         attachment: {
           type: 'template',
@@ -204,7 +208,7 @@ export const sendButtonDM = async (
             buttons: [
               {
                 type: 'postback',
-                title: buttonText.slice(0, 20) === buttonText ? buttonText : buttonText.slice(0, 80),
+                title: buttonTitle,
                 payload,
               },
             ],

@@ -77,7 +77,10 @@ const automationSchema = new mongoose.Schema(
       },
       buttonText: {
         type: String,
-        default: 'HAZ CLIC AQUÍ PARA ENVIARTE EL CATÁLOGO',
+        // Meta allows a maximum of 20 characters for button titles.
+        default: 'VER CATÁLOGO',
+        trim: true,
+        set: (value) => String(value ?? '').trim().slice(0, 20),
       },
       followUpMessage: {
         type: String,
