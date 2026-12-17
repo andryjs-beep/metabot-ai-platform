@@ -152,6 +152,13 @@ const botConfigSchema = new mongoose.Schema(
     metaLastCommentNote: { type: String, default: '' },
     metaLastCommentText: { type: String, default: '' },
     metaLastCommentReply: { type: String, default: '' },
+    // Outcome of the last comment-flow button click (postback), to distinguish
+    // a missing Meta webhook from a rejected follow-up message.
+    metaLastButtonAt: { type: Date, default: null },
+    metaLastButtonPlatform: { type: String, default: '' },
+    metaLastButtonTitle: { type: String, default: '' },
+    metaLastButtonOutcome: { type: String, default: '' },
+    metaLastButtonNote: { type: String, default: '' },
     metaAppId: { type: String, default: '' },
     metaAppSecret: { type: String, default: '' },
     metaVerifyToken: { type: String, default: '' },

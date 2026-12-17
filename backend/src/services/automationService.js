@@ -7,6 +7,7 @@
  */
 
 import Automation from '../models/Automation.js';
+import BotConfig from '../models/BotConfig.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
 import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
@@ -188,13 +189,44 @@ export const executeCommentAutomation = async ({
   return { commentReplyText, dmSent };
 };
 
+/** Persist the last postback result so a button failure is visible without logs. */
+const recordButtonOutcome = async (platform, title, outcome, note) => {
+  const ownerId = getTenantOwnerId();
+  if (!ownerId) return;
+  try {
+    await BotConfig.updateOne(
+      { ownerId },
+      {
+        $set: {
+          metaLastButtonAt: new Date(),
+          metaLastButtonPlatform: platform,
+          metaLastButtonTitle: String(title || '').slice(0, 100),
+          metaLastButtonOutcome: outcome,
+          metaLastButtonNote: String(note || '').slice(0, 400),
+        },
+      }
+    );
+  } catch (error) {
+    console.warn(`⚠️ [${platform} Button] No se pudo guardar el diagnóstico: ${error.message}`);
+  }
+};
+
 /**
- * Send follow-up DM + catalogUrl for a matched automation and log to Conversation.
+ * Send the configured postback follow-up, WhatsApp number/link, and log it to
+ * the tenant-owned Conversation.
  */
 const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitle = 'Ver más') => {
   let followUp = automation.dmFlow?.followUpMessage || '¡Aquí tienes la información!';
-  if (automation.dmFlow?.catalogUrl) {
-    followUp += `\n\n🔗 ${automation.dmFlow.catalogUrl}`;
+  const links = [];
+  if (automation.dmFlow?.catalogUrl) links.push(automation.dmFlow.catalogUrl.trim());
+
+  const whatsappNumber = String(automation.dmFlow?.whatsappNumber || '').replace(/\D/g, '');
+  if (whatsappNumber.length >= 8 && whatsappNumber.length <= 15) {
+    followUp += `\n\nWhatsApp: +${whatsappNumber}`;
+    links.push(`https://wa.me/${whatsappNumber}`);
+  }
+  for (const link of [...new Set(links)]) {
+    if (link && !followUp.includes(link)) followUp += `\n\n🔗 ${link}`;
   }
 
   if (platform === 'instagram') {
@@ -204,6 +236,8 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
   }
 
   const ownerId = automation.ownerId || getTenantOwnerId();
+  if (!ownerId) throw new Error('No hay tenant para guardar el seguimiento del botón.');
+
   await retryAfterLegacyIndexRepair('Automation Follow-up', () =>
     Conversation.findOneAndUpdate(
       { ownerId, platform, userId: senderId },
@@ -213,16 +247,8 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
         $push: {
           messages: {
             $each: [
-              {
-                role: 'user',
-                content: `[Clic en botón: ${buttonTitle}]`,
-                timestamp: new Date(),
-              },
-              {
-                role: 'assistant',
-                content: followUp,
-                timestamp: new Date(),
-              },
+              { role: 'user', content: `[Clic en botón: ${buttonTitle}]`, timestamp: new Date() },
+              { role: 'assistant', content: followUp, timestamp: new Date() },
             ],
           },
         },
@@ -237,34 +263,52 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
   return true;
 };
 
-/**
- * Handle interactive Postback button clicks from Instagram / Facebook Messenger.
- */
-export const handlePostbackEvent = async (messagingEvent, platform) => {
+const processAutomationButtonClick = async (automationId, platform, senderId, buttonTitle) => {
+  const ownerId = getTenantOwnerId();
+  if (!ownerId) {
+    await recordButtonOutcome(platform, buttonTitle, 'error', 'No se encontró el tenant de la cuenta que recibió el clic.');
+    return true;
+  }
+
   try {
-    const senderId = messagingEvent.sender?.id;
-    const payload = messagingEvent.postback?.payload || '';
-    if (!senderId || !payload.startsWith('AUTO_FLOW:')) return false;
-
-    const automationId = payload.replace('AUTO_FLOW:', '').trim();
-    const automation = await Automation.findById(automationId);
-    if (!automation) return false;
-
-    return await sendAutomationFollowUp(
-      automation,
+    const automation = await Automation.findOne({
+      _id: automationId,
+      ownerId,
       platform,
-      senderId,
-      messagingEvent.postback?.title || 'Ver más'
-    );
+    });
+    if (!automation) {
+      const note = `No se encontró el flujo ${automationId} para esta cuenta y plataforma.`;
+      await recordButtonOutcome(platform, buttonTitle, 'flow_not_found', note);
+      console.warn(`⚠️ [${platform} Button] ${note}`);
+      return true;
+    }
+
+    await sendAutomationFollowUp(automation, platform, senderId, buttonTitle);
+    await recordButtonOutcome(platform, buttonTitle, 'sent', 'Se envió el segundo DM del flujo.');
+    return true;
   } catch (error) {
-    console.error(`❌ [${platform} Postback] Error:`, error.message);
-    return false;
+    await recordButtonOutcome(platform, buttonTitle, 'error', `No se completó el seguimiento después del clic: ${error.message}`);
+    console.error(`❌ [${platform} Button] Falló el seguimiento: ${error.message}`);
+    // This was a real flow button. Do not feed the button title to the general AI.
+    return true;
   }
 };
 
+/** Handle postback clicks delivered by Instagram/Facebook Messaging webhooks. */
+export const handlePostbackEvent = async (messagingEvent, platform) => {
+  const senderId = messagingEvent.sender?.id;
+  const payload = messagingEvent.postback?.payload || '';
+  if (!senderId || !payload.startsWith('AUTO_FLOW:')) return false;
+
+  const automationId = payload.replace('AUTO_FLOW:', '').trim();
+  const buttonTitle = messagingEvent.postback?.title || 'Ver más';
+  return processAutomationButtonClick(automationId, platform, senderId, buttonTitle);
+};
+
 /**
- * Fallback for when Instagram/Facebook delivers a button tap as a regular message
- * (either via quick_reply payload or matching buttonText).
+ * Fallback for button taps Meta delivers as regular messages instead of
+ * postbacks; compare normalized labels so missing accents/punctuation do not
+ * turn the button title into a generic AI prompt.
  */
 export const tryHandleButtonClickMessage = async (
   platform,
@@ -272,34 +316,40 @@ export const tryHandleButtonClickMessage = async (
   msgText = '',
   quickReplyPayload = ''
 ) => {
+  if (quickReplyPayload && quickReplyPayload.startsWith('AUTO_FLOW:')) {
+    const automationId = quickReplyPayload.replace('AUTO_FLOW:', '').trim();
+    return processAutomationButtonClick(automationId, platform, senderId, msgText || 'Botón');
+  }
+
+  const normalizedText = normalizeKeywordText(msgText);
+  if (!normalizedText) return false;
+
+  const ownerId = getTenantOwnerId();
+  if (!ownerId) return false;
+
   try {
-    if (quickReplyPayload && quickReplyPayload.startsWith('AUTO_FLOW:')) {
-      const automationId = quickReplyPayload.replace('AUTO_FLOW:', '').trim();
-      const automation = await Automation.findById(automationId);
-      if (automation) {
-        return await sendAutomationFollowUp(automation, platform, senderId, msgText || 'Botón');
-      }
-    }
-
-    const cleanText = String(msgText || '').trim().toLowerCase();
-    if (!cleanText) return false;
-
-    const ownerId = getTenantOwnerId();
     const automations = await Automation.find({
-      ...(ownerId && { ownerId }),
+      ownerId,
       platform,
       isActive: true,
       'dmFlow.enabled': true,
     });
-
     const matched = automations.find(
-      (a) => a.dmFlow?.buttonText && a.dmFlow.buttonText.trim().toLowerCase() === cleanText
+      (automation) =>
+        automation.dmFlow?.buttonText &&
+        normalizeKeywordText(automation.dmFlow.buttonText) === normalizedText
     );
     if (!matched) return false;
 
-    return await sendAutomationFollowUp(matched, platform, senderId, msgText);
+    return processAutomationButtonClick(
+      matched._id,
+      platform,
+      senderId,
+      msgText || matched.dmFlow.buttonText
+    );
   } catch (error) {
+    await recordButtonOutcome(platform, msgText, 'error', `Error reconociendo el botón: ${error.message}`);
     console.error(`❌ [${platform} ButtonFallback] Error:`, error.message);
-    return false;
+    return true;
   }
 };

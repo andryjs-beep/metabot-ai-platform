@@ -60,8 +60,9 @@ const DEFAULT_FLOW = {
     enabled: true,
     initialMessage: '¡Hola! 👋 Gracias por comentar nuestra publicación. Toca el botón de abajo para enviarte el catálogo completo:',
     buttonText: 'VER CATÁLOGO',
+    whatsappNumber: '',
     followUpMessage: '📦 ¡Aquí tienes nuestro catálogo actualizado! Si tienes alguna duda, pregúntame por aquí.',
-    catalogUrl: 'https://mitienda.com/catalogo',
+    catalogUrl: '',
   },
 }
 
@@ -132,6 +133,7 @@ export default function Automations() {
           enabled: existing.dmFlow?.enabled ?? true,
           initialMessage: existing.dmFlow?.initialMessage || DEFAULT_FLOW.dmFlow.initialMessage,
           buttonText: (existing.dmFlow?.buttonText || DEFAULT_FLOW.dmFlow.buttonText).slice(0, 20),
+          whatsappNumber: existing.dmFlow?.whatsappNumber || '',
           followUpMessage: existing.dmFlow?.followUpMessage || DEFAULT_FLOW.dmFlow.followUpMessage,
           catalogUrl: existing.dmFlow?.catalogUrl || '',
         },
@@ -600,6 +602,23 @@ export default function Automations() {
 
                       <div>
                         <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                          Número de WhatsApp (incluye código de país)
+                        </label>
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          value={flow.dmFlow.whatsappNumber || ''}
+                          onChange={(e) => setDmField('whatsappNumber', e.target.value)}
+                          placeholder="+58 412 1234567"
+                          className="w-full px-3 py-2 rounded-xl border border-green-200 dark:border-green-800 bg-green-50/40 dark:bg-green-900/10 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500"
+                        />
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                          Al tocar el botón, el segundo DM mostrará el número y un enlace directo wa.me para abrir WhatsApp.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
                           Segundo mensaje (cuando la persona presiona el botón)
                         </label>
                         <textarea
@@ -685,6 +704,11 @@ export default function Automations() {
                           <p className="whitespace-pre-wrap leading-relaxed">
                             {flow.dmFlow.followUpMessage}
                           </p>
+                          {flow.dmFlow.whatsappNumber && (
+                            <p className="underline text-purple-100 break-all">
+                              WhatsApp: {flow.dmFlow.whatsappNumber} · https://wa.me/{String(flow.dmFlow.whatsappNumber).replace(/\D/g, '')}
+                            </p>
+                          )}
                           {flow.dmFlow.catalogUrl && (
                             <p className="underline text-purple-100 break-all">
                               🔗 {flow.dmFlow.catalogUrl}

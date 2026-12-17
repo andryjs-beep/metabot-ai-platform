@@ -1044,6 +1044,26 @@ export default function Settings() {
               </div>
             )}
 
+            {metaConfig?.lastButton?.at && (
+              <div className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white/80 dark:bg-gray-900/60 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                <p>
+                  <b>Último clic en botón del flujo:</b>{' '}
+                  {new Date(metaConfig.lastButton.at).toLocaleString()}
+                  {metaConfig.lastButton.platform
+                    ? ` · ${metaConfig.lastButton.platform === 'facebook' ? 'Facebook' : 'Instagram'}`
+                    : ''}
+                  {metaConfig.lastButton.title ? ` · “${metaConfig.lastButton.title}”` : ''}
+                </p>
+                {metaConfig.lastButton.note && (
+                  <p className={metaConfig.lastButton.outcome === 'sent'
+                    ? 'text-green-700 dark:text-green-300 font-medium'
+                    : 'text-red-700 dark:text-red-300 font-medium'}>
+                    ↳ {metaConfig.lastButton.note}
+                  </p>
+                )}
+              </div>
+            )}
+
             {diagnostic && (
               <div className="space-y-2.5 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-white/90 dark:bg-gray-900/70 text-xs">
                 <div className="flex items-center justify-between gap-2">

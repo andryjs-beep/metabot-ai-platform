@@ -137,6 +137,16 @@ const normalizeDmFlow = (dmFlow) => {
   if (normalized.buttonText !== undefined) {
     normalized.buttonText = String(normalized.buttonText ?? '').trim().slice(0, 20);
   }
+  if (normalized.whatsappNumber !== undefined) {
+    const rawNumber = String(normalized.whatsappNumber ?? '').trim();
+    const digits = rawNumber.replace(/\D/g, '');
+    if (rawNumber && (digits.length < 8 || digits.length > 15)) {
+      const error = new Error('El WhatsApp debe incluir el código de país y tener entre 8 y 15 dígitos.');
+      error.status = 422;
+      throw error;
+    }
+    normalized.whatsappNumber = digits;
+  }
   return normalized;
 };
 

@@ -82,6 +82,13 @@ const automationSchema = new mongoose.Schema(
         trim: true,
         set: (value) => String(value ?? '').trim().slice(0, 20),
       },
+      // International number, digits only after normalization. The postback
+      // follow-up includes both the number and a clickable wa.me link.
+      whatsappNumber: {
+        type: String,
+        default: '',
+        trim: true,
+      },
       followUpMessage: {
         type: String,
         default: '📦 ¡Aquí tienes nuestro catálogo actualizado! Cualquier consulta me escribes por aquí.',

@@ -625,6 +625,14 @@ const buildLastCommentInfo = (config) => ({
   reply: config.metaLastCommentReply || '',
 });
 
+const buildLastButtonInfo = (config) => ({
+  at: config.metaLastButtonAt || null,
+  platform: config.metaLastButtonPlatform || '',
+  title: config.metaLastButtonTitle || '',
+  outcome: config.metaLastButtonOutcome || '',
+  note: config.metaLastButtonNote || '',
+});
+
 /**
  * Full connection check for Settings: verifies Page access, the Instagram
  * linked to the Page, the Page/IG/app webhook subscriptions and the last
@@ -850,6 +858,7 @@ const diagnoseMetaConnection = async (req, config) => {
     lastWebhookAt: config.metaLastWebhookAt || null,
     lastWebhookKind: config.metaLastWebhookKind || '',
     lastComment: buildLastCommentInfo(config),
+    lastButton: buildLastButtonInfo(config),
     repaired,
     notes,
     warnings,
@@ -1084,6 +1093,7 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         lastWebhookAt: config.metaLastWebhookAt || null,
         lastWebhookKind: config.metaLastWebhookKind || null,
         lastComment: buildLastCommentInfo(config),
+        lastButton: buildLastButtonInfo(config),
         needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {
