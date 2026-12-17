@@ -46,6 +46,12 @@ const DEMO_POSTS = [
   },
 ]
 
+const normalizeWhatsAppForLink = (value) => {
+  let digits = String(value ?? '').replace(/\D/g, '')
+  if (digits.startsWith('580') && digits.length === 13) digits = `58${digits.slice(3)}`
+  return digits
+}
+
 const DEFAULT_FLOW = {
   isActive: true,
   useAI: true,
@@ -706,7 +712,7 @@ export default function Automations() {
                           </p>
                           {flow.dmFlow.whatsappNumber && (
                             <p className="underline text-purple-100 break-all">
-                              WhatsApp: {flow.dmFlow.whatsappNumber} · https://wa.me/{String(flow.dmFlow.whatsappNumber).replace(/\D/g, '')}
+                              WhatsApp: {flow.dmFlow.whatsappNumber} · https://wa.me/{normalizeWhatsAppForLink(flow.dmFlow.whatsappNumber)}
                             </p>
                           )}
                           {flow.dmFlow.catalogUrl && (

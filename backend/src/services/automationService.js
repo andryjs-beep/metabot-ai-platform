@@ -11,6 +11,7 @@ import BotConfig from '../models/BotConfig.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
 import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
+import { normalizeWhatsAppNumber } from '../utils/whatsappNumber.js';
 import {
   replyToInstagramComment,
   replyToFacebookComment,
@@ -220,7 +221,7 @@ const sendAutomationFollowUp = async (automation, platform, senderId, buttonTitl
   const links = [];
   if (automation.dmFlow?.catalogUrl) links.push(automation.dmFlow.catalogUrl.trim());
 
-  const whatsappNumber = String(automation.dmFlow?.whatsappNumber || '').replace(/\D/g, '');
+  const whatsappNumber = normalizeWhatsAppNumber(automation.dmFlow?.whatsappNumber);
   if (whatsappNumber.length >= 8 && whatsappNumber.length <= 15) {
     followUp += `\n\nWhatsApp: +${whatsappNumber}`;
     links.push(`https://wa.me/${whatsappNumber}`);

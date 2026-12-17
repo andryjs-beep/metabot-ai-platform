@@ -17,6 +17,7 @@ import User from '../models/User.js';
 import { PLAN_LIMITS } from './admin.js';
 import { getInstagramPosts, getFacebookPosts } from '../services/metaApi.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
+import { normalizeWhatsAppNumber } from '../utils/whatsappNumber.js';
 
 const router = Router();
 
@@ -140,7 +141,7 @@ const normalizeDmFlow = (dmFlow) => {
   }
   if (normalized.whatsappNumber !== undefined) {
     const rawNumber = String(normalized.whatsappNumber ?? '').trim();
-    const digits = rawNumber.replace(/\D/g, '');
+    const digits = normalizeWhatsAppNumber(rawNumber);
     if (rawNumber && (digits.length < 8 || digits.length > 15)) {
       const error = new Error('El WhatsApp debe incluir el código de país y tener entre 8 y 15 dígitos.');
       error.status = 422;

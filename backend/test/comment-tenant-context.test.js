@@ -6,6 +6,7 @@ import Conversation from '../src/models/Conversation.js';
 import { handleIncomingComment as handleInstagramComment, handleIncomingDM as handleInstagramDM } from '../src/services/instagramService.js';
 import { handleIncomingComment as handleFacebookComment, handleIncomingDM as handleFacebookDM } from '../src/services/facebookService.js';
 import { runWithTenant } from '../src/utils/tenantContext.js';
+import { normalizeWhatsAppNumber } from '../src/utils/whatsappNumber.js';
 
 const withTenantConfig = async (ownerId, config, run) => {
   const original = BotConfig.getForUser;
@@ -60,6 +61,11 @@ test('Facebook comment handler resolves tenant config before checking the sender
   );
 
   assert.deepEqual(lookedUpOwners, [ownerId]);
+});
+
+test('Venezuela WhatsApp phone is normalized for wa.me links', () => {
+  assert.equal(normalizeWhatsAppNumber('+58 0414 1673478'), '584141673478');
+  assert.equal(normalizeWhatsAppNumber('584141673478'), '584141673478');
 });
 
 const testIncomingDmIsSaved = async ({ platform, handler }) => {
