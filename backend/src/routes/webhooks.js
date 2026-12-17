@@ -134,6 +134,23 @@ const collectEntryIds = (entry) =>
   ].filter(Boolean);
 
 /**
+ * Postback taps are actions, not messages. Meta may include a `message.mid`
+ * that belongs to the original button message, so deduplicating them by `mid`
+ * can discard a real click. Use the postback's own sender/payload/timestamp.
+ */
+export const getMessagingEventDedupeId = (platform, event) => {
+  if (event?.postback) {
+    const senderId = event.sender?.id;
+    const payload = event.postback?.payload;
+    const timestamp = event.timestamp;
+    if (!senderId || !payload || !timestamp) return null;
+    return `${platform}_pb:${senderId}:${payload}:${timestamp}`;
+  }
+  const mid = event?.message?.mid;
+  return mid ? `${platform}_m:${mid}` : null;
+};
+
+/**
  * Tries to recover missing Meta identity fields for legacy configs so an
  * incoming webhook can still be routed to the right tenant instead of dropped.
  */
@@ -428,8 +445,8 @@ const processWebhookEvent = async (body) => {
               await handleIncomingComment(change);
             } else if (change.field === 'messages' && change.value) {
               const msgEvent = change.value;
-              const mid = msgEvent.message?.mid;
-              if (mid && isDuplicateEvent(`ig_m:${mid}`)) continue;
+              const dedupeId = getMessagingEventDedupeId('ig', msgEvent);
+              if (dedupeId && isDuplicateEvent(dedupeId)) continue;
               if (isOwnAccount(msgEvent.sender?.id, config, entry.id)) continue;
               if (msgEvent.postback) {
                 await handlePostbackEvent(msgEvent, 'instagram');
@@ -441,8 +458,8 @@ const processWebhookEvent = async (body) => {
 
           // Instagram DMs & Postback button clicks delivered via "messaging" array
           for (const messagingEvent of entry.messaging || []) {
-            const mid = messagingEvent.message?.mid;
-            if (mid && isDuplicateEvent(`ig_m:${mid}`)) continue;
+            const dedupeId = getMessagingEventDedupeId('ig', messagingEvent);
+            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'instagram');
@@ -488,8 +505,8 @@ const processWebhookEvent = async (body) => {
 
           // Facebook Messenger DMs & Postback button clicks
           for (const messagingEvent of entry.messaging || []) {
-            const mid = messagingEvent.message?.mid;
-            if (mid && isDuplicateEvent(`fb_m:${mid}`)) continue;
+            const dedupeId = getMessagingEventDedupeId('fb', messagingEvent);
+            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
             if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
             if (messagingEvent.postback) {
               await handlePostbackEvent(messagingEvent, 'facebook');

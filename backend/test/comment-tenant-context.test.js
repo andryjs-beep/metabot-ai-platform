@@ -7,6 +7,7 @@ import { handleIncomingComment as handleInstagramComment, handleIncomingDM as ha
 import { handleIncomingComment as handleFacebookComment, handleIncomingDM as handleFacebookDM } from '../src/services/facebookService.js';
 import { runWithTenant } from '../src/utils/tenantContext.js';
 import { normalizeWhatsAppNumber } from '../src/utils/whatsappNumber.js';
+import { getMessagingEventDedupeId } from '../src/routes/webhooks.js';
 
 const withTenantConfig = async (ownerId, config, run) => {
   const original = BotConfig.getForUser;
@@ -66,6 +67,23 @@ test('Facebook comment handler resolves tenant config before checking the sender
 test('Venezuela WhatsApp phone is normalized for wa.me links', () => {
   assert.equal(normalizeWhatsAppNumber('+58 0414 1673478'), '584141673478');
   assert.equal(normalizeWhatsAppNumber('584141673478'), '584141673478');
+});
+
+test('Instagram postback dedupe uses click identity rather than original button message mid', () => {
+  const event = {
+    sender: { id: 'customer-igsid' },
+    timestamp: 1712345678901,
+    message: { mid: 'original-outgoing-button-mid' },
+    postback: { title: 'HAZ CLIC WHATSAPP', payload: 'AUTO_FLOW:flow-id' },
+  };
+  assert.equal(
+    getMessagingEventDedupeId('ig', event),
+    'ig_pb:customer-igsid:AUTO_FLOW:flow-id:1712345678901'
+  );
+  assert.equal(
+    getMessagingEventDedupeId('ig', { message: { mid: 'inbound-message-mid' } }),
+    'ig_m:inbound-message-mid'
+  );
 });
 
 const testIncomingDmIsSaved = async ({ platform, handler }) => {
