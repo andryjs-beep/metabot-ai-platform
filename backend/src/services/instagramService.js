@@ -96,9 +96,9 @@ export const handleIncomingComment = async (webhookData) => {
     // Ignore replies to existing comments (e.g. our own bot replies)
     if (value.parent_id) return;
 
-    config = ownerId
-      ? await BotConfig.getForUser(ownerId)
-      : await BotConfig.getSingleton();
+    const ownerId = getTenantOwnerId();
+    if (!ownerId) throw new Error('Instagram comment webhook has no tenant context.');
+    config = await BotConfig.getForUser(ownerId);
     if (
       userId === config.metaInstagramAccountId ||
       userId === config.metaPageId ||
@@ -107,7 +107,6 @@ export const handleIncomingComment = async (webhookData) => {
       return;
     }
 
-    const ownerId = getTenantOwnerId();
     // Persist the comment (upsert by ownerId + messageId to avoid duplicates)
     const savedMsg = await retryAfterLegacyIndexRepair('IG Comment', () =>
       Message.findOneAndUpdate(

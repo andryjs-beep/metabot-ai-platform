@@ -90,9 +90,9 @@ export const handleIncomingComment = async (webhookData) => {
     if (value.verb && value.verb !== 'add') return;
     if (value.parent_id && value.parent_id !== postId) return;
 
-    config = ownerId
-      ? await BotConfig.getForUser(ownerId)
-      : await BotConfig.getSingleton();
+    const ownerId = getTenantOwnerId();
+    if (!ownerId) throw new Error('Facebook comment webhook has no tenant context.');
+    config = await BotConfig.getForUser(ownerId);
     if (
       userId === config.metaPageId ||
       userId === config.metaInstagramAccountId
@@ -100,7 +100,6 @@ export const handleIncomingComment = async (webhookData) => {
       return;
     }
 
-    const ownerId = getTenantOwnerId();
     // Upsert to avoid duplicates
     const savedMsg = await retryAfterLegacyIndexRepair('FB Comment', () =>
       Message.findOneAndUpdate(
