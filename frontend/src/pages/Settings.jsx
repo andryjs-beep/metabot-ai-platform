@@ -618,7 +618,7 @@ export default function Settings() {
             <div>
               <p className="text-sm font-semibold text-gray-900 dark:text-white">Auto-reply to Comments</p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                El AI responde automáticamente a comentarios en posts
+                La IA responde con texto libre los comentarios de publicaciones SIN un flujo activo. Si la publicación tiene un flujo en Automations, se usan sus respuestas configuradas.
               </p>
             </div>
             <ToggleSwitch
@@ -1011,6 +1011,38 @@ export default function Settings() {
                 </span>
               )}
             </div>
+
+            {metaConfig?.lastComment?.at && (
+              <div className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white/80 dark:bg-gray-900/60 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                <p>
+                  <b>Último comentario procesado:</b>{' '}
+                  {new Date(metaConfig.lastComment.at).toLocaleString()}
+                  {metaConfig.lastComment.platform
+                    ? ` · ${metaConfig.lastComment.platform === 'facebook' ? 'Facebook' : 'Instagram'}`
+                    : ''}
+                  {metaConfig.lastComment.postId
+                    ? ` · Publicación ${metaConfig.lastComment.postId}`
+                    : ''}
+                </p>
+                {metaConfig.lastComment.text && (
+                  <p className="text-gray-500 dark:text-gray-400">
+                    Comentario: “{metaConfig.lastComment.text}”
+                  </p>
+                )}
+                {metaConfig.lastComment.note && (
+                  <p
+                    className={
+                      metaConfig.lastComment.route === 'ai-general' ||
+                      metaConfig.lastComment.route === 'flow-keyword-miss'
+                        ? 'text-amber-700 dark:text-amber-300 font-medium'
+                        : 'text-gray-600 dark:text-gray-300'
+                    }
+                  >
+                    ↳ {metaConfig.lastComment.note}
+                  </p>
+                )}
+              </div>
+            )}
 
             {diagnostic && (
               <div className="space-y-2.5 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-white/90 dark:bg-gray-900/70 text-xs">

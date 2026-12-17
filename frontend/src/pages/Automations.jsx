@@ -418,7 +418,9 @@ export default function Automations() {
                           IA en esta publicación
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {flow.useAI ? 'IA activa como respaldo' : 'Solo respuestas fijas'}
+                          {flow.useAI
+                            ? 'Si no hay respuestas fijas, la IA responde el comentario'
+                            : 'Solo respuestas fijas, sin IA'}
                         </p>
                       </div>
                     </div>
@@ -464,12 +466,19 @@ export default function Automations() {
                   </div>
 
                   {flow.triggerType === 'keywords' && (
-                    <input
-                      value={flow.keywordsText}
-                      onChange={(e) => setFlow((f) => ({ ...f, keywordsText: e.target.value }))}
-                      placeholder="Ej: info, precio, catalogo, quiero (separadas por coma)"
-                      className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
-                    />
+                    <div className="space-y-1">
+                      <input
+                        value={flow.keywordsText}
+                        onChange={(e) => setFlow((f) => ({ ...f, keywordsText: e.target.value }))}
+                        placeholder="Ej: info, precio, catalogo, quiero (separadas por coma)"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        No importan mayúsculas, acentos ni letras repetidas (ej. “Preciioooo”
+                        coincide con “precio”). Si el comentario no coincide con ninguna palabra
+                        clave, este flujo no se ejecuta.
+                      </p>
+                    </div>
                   )}
                 </div>
 
@@ -484,6 +493,8 @@ export default function Automations() {
                         </h3>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
                           Se rotan automáticamente entre sí para evitar bloqueos por spam de Meta.
+                          Si las dejas vacías y la IA de la publicación está activa, la IA
+                          responderá el comentario como respaldo.
                         </p>
                       </div>
                     </div>

@@ -9,12 +9,15 @@ import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
 import { retryAfterLegacyIndexRepair } from '../utils/legacyIndexes.js';
+import { recordCommentOutcome } from '../utils/commentDiagnostics.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
-  findMatchingAutomation,
+  findAutomationForPost,
+  matchesAutomationTrigger,
   executeCommentAutomation,
   tryHandleButtonClickMessage,
+  sanitizePublicReply,
 } from './automationService.js';
 import {
   replyToFacebookComment,
@@ -55,6 +58,11 @@ const buildCatalogText = async () => {
   return `📦 *Nuestro Catálogo:*\n\n${lines.join('\n')}\n\n¿Te gustaría más información sobre algún producto?`;
 };
 
+// Public comment replies should be short and plain text (Meta comments do not
+// render markdown). Applied whenever the AI answers a comment.
+const COMMENT_AI_INSTRUCTIONS =
+  'Estás respondiendo a un comentario público en redes sociales. Responde en 1 a 3 frases, claro y directo, sin formato markdown ni asteriscos.';
+
 // ─── Comment Handler ──────────────────────────────────────────────────────────
 
 /**
@@ -63,6 +71,10 @@ const buildCatalogText = async () => {
  * @param {object} webhookData - Parsed webhook change value object.
  */
 export const handleIncomingComment = async (webhookData) => {
+  let config = null;
+  let postId = '';
+  let text = '';
+
   try {
     const { value } = webhookData;
     if (!value) return;
@@ -70,15 +82,15 @@ export const handleIncomingComment = async (webhookData) => {
     const commentId = value.comment_id || value.id;
     const userId = value.from?.id || 'unknown';
     const userName = value.from?.name || 'Facebook User';
-    const text = value.message || '';
-    const postId = value.post_id || null;
+    text = value.message || '';
+    postId = value.post_id || '';
 
     if (!commentId) return;
     // Ignore edits, deletions, or replies to comments (prevents bot reply loops)
     if (value.verb && value.verb !== 'add') return;
     if (value.parent_id && value.parent_id !== postId) return;
 
-    const config = await BotConfig.getSingleton();
+    config = await BotConfig.getSingleton();
     if (
       userId === config.metaPageId ||
       userId === config.metaInstagramAccountId
@@ -97,7 +109,7 @@ export const handleIncomingComment = async (webhookData) => {
             platform: 'facebook',
             type: 'comment',
             messageId: commentId,
-            postId,
+            postId: postId || null,
             userId,
             userName,
             content: text,
@@ -110,17 +122,41 @@ export const handleIncomingComment = async (webhookData) => {
 
     if (savedMsg.replyStatus !== 'pending') return;
 
-    // Check if there is a per-post ManyChat-style automation
-    const automation = await findMatchingAutomation('facebook', postId, text);
-    if (automation) {
+    // Look up the post's flow WITHOUT the keyword filter first. An active flow
+    // for this post owns the comment, so the generic AI auto-reply can never
+    // hijack it (for example when keywords have typos like "Preciioooo").
+    const postAutomation = await findAutomationForPost('facebook', postId);
+
+    if (postAutomation && postAutomation.isActive !== false) {
+      if (!matchesAutomationTrigger(postAutomation, text)) {
+        const keywords = (postAutomation.keywords || [])
+          .map((k) => String(k).trim())
+          .filter(Boolean);
+        const note = `El flujo de esta publicación no se ejecutó porque el comentario no coincidió con sus palabras clave (${keywords.join(
+          ', '
+        )}). Revisa las palabras clave en Automations; no se respondió con la IA general para respetar el flujo.`;
+        console.log(`⏭️ [FB Comment] ${note} post=${postId} texto="${text}"`);
+        await recordCommentOutcome(config, {
+          platform: 'facebook',
+          postId,
+          route: 'flow-keyword-miss',
+          note,
+          comment: text,
+        });
+        return;
+      }
+
       let aiFallback = null;
-      if ((!automation.commentReplies || automation.commentReplies.length === 0) && automation.useAI) {
-        const { reply } = await generateAIResponse(text, []);
-        aiFallback = reply;
+      const hasFixedReplies = (postAutomation.commentReplies || []).some(
+        (r) => r && String(r).trim()
+      );
+      if (!hasFixedReplies && postAutomation.useAI) {
+        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+        aiFallback = sanitizePublicReply(reply);
       }
 
       const { commentReplyText } = await executeCommentAutomation({
-        automation,
+        automation: postAutomation,
         commentId,
         userId,
         userName,
@@ -135,25 +171,73 @@ export const handleIncomingComment = async (webhookData) => {
           sentAt: new Date(),
         });
       }
-      console.log(`✅ [FB Automation] Executed flow for post ${postId}`);
+
+      const route = aiFallback ? 'flow-ai' : commentReplyText ? 'flow-fixed' : 'flow-no-public';
+      const note = aiFallback
+        ? 'Flujo de la publicación ejecutado: no tenía respuestas fijas guardadas, así que la IA respondió el comentario como respaldo.'
+        : commentReplyText
+          ? 'Flujo de la publicación ejecutado: se respondió con una de las respuestas fijas configuradas.'
+          : 'Flujo de la publicación ejecutado sin respuesta pública (no hay respuestas fijas y la IA de la publicación está desactivada).';
+      console.log(`✅ [FB Automation] ${note} post=${postId}`);
+      await recordCommentOutcome(config, {
+        platform: 'facebook',
+        postId,
+        route,
+        note,
+        comment: text,
+        reply: commentReplyText || '',
+      });
       return;
     }
 
-    if (!config.autoReplyComments) return;
+    // Only posts WITHOUT an active flow fall through to the general AI reply.
+    if (!config.autoReplyComments) {
+      const note = postAutomation
+        ? 'El flujo de esta publicación está pausado y "Responder comentarios con IA" está desactivado: no se respondió.'
+        : 'Esta publicación no tiene un flujo activo y "Responder comentarios con IA" está desactivado: no se respondió.';
+      console.log(`⏭️ [FB Comment] ${note} post=${postId || '(sin post)'}`);
+      await recordCommentOutcome(config, {
+        platform: 'facebook',
+        postId,
+        route: 'no-reply',
+        note,
+        comment: text,
+      });
+      return;
+    }
 
-    const { reply } = await generateAIResponse(text, []);
+    const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+    const cleanReply = sanitizePublicReply(reply);
 
-    await replyToFacebookComment(commentId, reply);
+    await replyToFacebookComment(commentId, cleanReply);
 
     await Message.findByIdAndUpdate(savedMsg._id, {
-      aiReply: reply,
+      aiReply: cleanReply,
       replyStatus: 'sent',
       sentAt: new Date(),
     });
 
-    console.log(`✅ [FB Comment] Replied to comment ${commentId}`);
+    const note = postAutomation
+      ? 'El flujo de esta publicación está pausado; respondió la IA general porque "Responder comentarios con IA" está activado. Activa el flujo en Automations para usar tus respuestas fijas.'
+      : 'Esta publicación no tiene un flujo activo; respondió la IA general porque "Responder comentarios con IA" está activado. Aplica un flujo a esta publicación en Automations si querías usar tus respuestas fijas.';
+    console.log(`✅ [FB Comment] ${note} post=${postId || '(sin post)'}`);
+    await recordCommentOutcome(config, {
+      platform: 'facebook',
+      postId,
+      route: 'ai-general',
+      note,
+      comment: text,
+      reply: cleanReply,
+    });
   } catch (error) {
     console.error('❌ [FB Comment] Error handling comment:', error.message);
+    await recordCommentOutcome(config, {
+      platform: 'facebook',
+      postId,
+      route: 'error',
+      note: `Error al procesar el comentario: ${error.message}`,
+      comment: text,
+    });
   }
 };
 

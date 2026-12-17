@@ -143,6 +143,15 @@ const botConfigSchema = new mongoose.Schema(
     // accounts whose Page/IG is no longer subscribed).
     metaLastWebhookAt: { type: Date, default: null },
     metaLastWebhookKind: { type: String, default: '' },
+    // Outcome of the last comment processed (flow fixed reply, AI reply,
+    // keyword mismatch, skipped...), shown in Settings diagnostics.
+    metaLastCommentAt: { type: Date, default: null },
+    metaLastCommentPlatform: { type: String, default: '' },
+    metaLastCommentPostId: { type: String, default: '' },
+    metaLastCommentRoute: { type: String, default: '' },
+    metaLastCommentNote: { type: String, default: '' },
+    metaLastCommentText: { type: String, default: '' },
+    metaLastCommentReply: { type: String, default: '' },
     metaAppId: { type: String, default: '' },
     metaAppSecret: { type: String, default: '' },
     metaVerifyToken: { type: String, default: '' },

@@ -15,12 +15,14 @@ import { generateOpenAIResponse } from './openaiService.js';
  * @param {string} userMessage              - The incoming user text.
  * @param {Array<{role, content}>} conversationHistory - Prior turns.
  * @param {string|null} overrideModel       - Force 'gemini' or 'openai'.
+ * @param {string} extraInstructions        - Optional task-specific rules (e.g. public comment replies).
  * @returns {Promise<{ reply: string, modelUsed: string }>}
  */
 export const generateAIResponse = async (
   userMessage,
   conversationHistory = [],
-  overrideModel = null
+  overrideModel = null,
+  extraInstructions = ''
 ) => {
   // Fetch the singleton config (created with defaults if missing)
   const config = await BotConfig.getSingleton();
@@ -82,6 +84,10 @@ export const generateAIResponse = async (
 
   if (config.language) {
     systemPrompt += `\n\nResponde siempre en el idioma: ${config.language}.`;
+  }
+
+  if (extraInstructions) {
+    systemPrompt += `\n\n${extraInstructions}`;
   }
 
   const estimateTokens = (text) => Math.max(1, Math.ceil((text || '').length / 4));

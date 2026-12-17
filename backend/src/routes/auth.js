@@ -612,6 +612,20 @@ const getAppWebhookSubscriptions = async (appId, appSecret) => {
 };
 
 /**
+ * Outcome of the last comment processed for this tenant (shown in Settings so
+ * it is clear whether a flow or the general AI answered a comment).
+ */
+const buildLastCommentInfo = (config) => ({
+  at: config.metaLastCommentAt || null,
+  platform: config.metaLastCommentPlatform || '',
+  postId: config.metaLastCommentPostId || '',
+  route: config.metaLastCommentRoute || '',
+  note: config.metaLastCommentNote || '',
+  text: config.metaLastCommentText || '',
+  reply: config.metaLastCommentReply || '',
+});
+
+/**
  * Full connection check for Settings: verifies Page access, the Instagram
  * linked to the Page, the Page/IG/app webhook subscriptions and the last
  * webhook received. Also repairs what can be repaired automatically
@@ -835,6 +849,7 @@ const diagnoseMetaConnection = async (req, config) => {
     },
     lastWebhookAt: config.metaLastWebhookAt || null,
     lastWebhookKind: config.metaLastWebhookKind || '',
+    lastComment: buildLastCommentInfo(config),
     repaired,
     notes,
     warnings,
@@ -1068,6 +1083,7 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         webhookNotes,
         lastWebhookAt: config.metaLastWebhookAt || null,
         lastWebhookKind: config.metaLastWebhookKind || null,
+        lastComment: buildLastCommentInfo(config),
         needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {

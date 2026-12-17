@@ -19,31 +19,77 @@ import {
 } from './metaApi.js';
 
 /**
- * Find an active automation matching a post and comment text.
+ * Normalizes comment and keyword text so common typos still match:
+ * - ignores case, accents and punctuation ("Catálogo" === "catalogo")
+ * - collapses repeated letters ("Preciioooo" === "precio")
  */
-export const findMatchingAutomation = async (platform, postId, commentText = '') => {
+export const normalizeKeywordText = (text = '') =>
+  String(text)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/([a-z])\1+/g, '$1')
+    .trim();
+
+/**
+ * Look up the configured flow for a post for the active tenant, regardless of
+ * its active state or keywords, so callers can tell "this post has a flow that
+ * did not match" from "this post has no flow at all".
+ */
+export const findAutomationForPost = async (platform, postId) => {
   if (!postId) return null;
 
   const ownerId = getTenantOwnerId();
-  const automation = await Automation.findOne({
+  return Automation.findOne({
     ...(ownerId && { ownerId }),
     platform,
     postId: String(postId),
-    isActive: true,
   });
+};
 
-  if (!automation) return null;
+/**
+ * True when the comment triggers the flow (any comment, or a keyword match).
+ */
+export const matchesAutomationTrigger = (automation, commentText = '') => {
+  if (!automation) return false;
+  if (automation.triggerType !== 'keywords') return true;
 
-  if (automation.triggerType === 'keywords' && automation.keywords.length > 0) {
-    const lower = commentText.toLowerCase();
-    const matched = automation.keywords.some((kw) =>
-      kw.trim() && lower.includes(kw.trim().toLowerCase())
-    );
-    if (!matched) return null;
-  }
+  const keywords = (automation.keywords || [])
+    .map((kw) => normalizeKeywordText(kw))
+    .filter(Boolean);
+  if (keywords.length === 0) return true;
 
+  const normalized = normalizeKeywordText(commentText);
+  return keywords.some((kw) => normalized.includes(kw));
+};
+
+/**
+ * Find an active automation matching a post and comment text.
+ */
+export const findMatchingAutomation = async (platform, postId, commentText = '') => {
+  const automation = await findAutomationForPost(platform, postId);
+  if (!automation || !automation.isActive) return null;
+  if (!matchesAutomationTrigger(automation, commentText)) return null;
   return automation;
 };
+
+/**
+ * Meta comments are plain text (no markdown). The AI sometimes answers with
+ * **bold** markers; strip them so public comment replies look clean.
+ */
+export const sanitizePublicReply = (text = '') =>
+  String(text)
+    .replace(/\r\n/g, '\n')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`{1,3}([^`]+)`{1,3}/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*\*\s+/gm, '• ')
+    .replace(/\*\*/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
 /**
  * Pick the next rotating reply (up to 10) avoiding consecutive duplicates.
