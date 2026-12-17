@@ -90,7 +90,9 @@ export const handleIncomingComment = async (webhookData) => {
     if (value.verb && value.verb !== 'add') return;
     if (value.parent_id && value.parent_id !== postId) return;
 
-    config = await BotConfig.getSingleton();
+    config = ownerId
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
     if (
       userId === config.metaPageId ||
       userId === config.metaInstagramAccountId
@@ -151,7 +153,7 @@ export const handleIncomingComment = async (webhookData) => {
         (r) => r && String(r).trim()
       );
       if (!hasFixedReplies && postAutomation.useAI) {
-        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
         aiFallback = sanitizePublicReply(reply);
       }
 
@@ -206,7 +208,7 @@ export const handleIncomingComment = async (webhookData) => {
       return;
     }
 
-    const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+    const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
     const cleanReply = sanitizePublicReply(reply);
 
     await replyToFacebookComment(commentId, cleanReply);
@@ -266,7 +268,10 @@ export const handleIncomingDM = async (webhookData) => {
 
     if (!senderId) return;
 
-    const config = await BotConfig.getSingleton();
+    const ownerId = getTenantOwnerId();
+    const config = ownerId
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
     // Don't reply to our own outgoing messages (prevents infinite echo loops)
     if (
       senderId === config.metaPageId ||
@@ -289,7 +294,6 @@ export const handleIncomingDM = async (webhookData) => {
     const userName = userInfo?.name || 'Facebook User';
     const userProfilePic = userInfo?.profile_pic || null;
 
-    const ownerId = getTenantOwnerId();
     // Find or create conversation. If a legacy single-tenant unique index
     // rejects the insert, drop it and retry once.
     const conversation = await retryAfterLegacyIndexRepair('FB DM', () =>
@@ -337,7 +341,7 @@ export const handleIncomingDM = async (webhookData) => {
       .slice(-11, -1)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const { reply } = await generateAIResponse(msgText, historyForAI);
+    const { reply } = await generateAIResponse(msgText, historyForAI, null, '', ownerId);
     const replyText = reply;
 
     // Optional configurable delay before sending reply

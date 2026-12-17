@@ -157,7 +157,10 @@ router.post('/conversations/:id/ai-suggest', async (req, res, next) => {
 
     const { reply, modelUsed } = await generateAIResponse(
       lastUserMsg.content,
-      history
+      history,
+      null,
+      '',
+      req.user.id
     );
 
     res.json({ success: true, data: { suggestion: reply, modelUsed } });

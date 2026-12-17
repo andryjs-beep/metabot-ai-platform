@@ -96,7 +96,9 @@ export const handleIncomingComment = async (webhookData) => {
     // Ignore replies to existing comments (e.g. our own bot replies)
     if (value.parent_id) return;
 
-    config = await BotConfig.getSingleton();
+    config = ownerId
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
     if (
       userId === config.metaInstagramAccountId ||
       userId === config.metaPageId ||
@@ -159,7 +161,7 @@ export const handleIncomingComment = async (webhookData) => {
         (r) => r && String(r).trim()
       );
       if (!hasFixedReplies && postAutomation.useAI) {
-        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
         aiFallback = sanitizePublicReply(reply);
       }
 
@@ -215,7 +217,7 @@ export const handleIncomingComment = async (webhookData) => {
     }
 
     // Generate AI reply
-    const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS);
+    const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
     const cleanReply = sanitizePublicReply(reply);
 
     // Send the reply via Meta
@@ -278,7 +280,10 @@ export const handleIncomingDM = async (webhookData) => {
 
     if (!senderId) return;
 
-    const config = await BotConfig.getSingleton();
+    const ownerId = getTenantOwnerId();
+    const config = ownerId
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
     // Don't reply to our own outgoing messages (prevents infinite echo loops)
     if (
       senderId === config.metaInstagramAccountId ||
@@ -304,7 +309,6 @@ export const handleIncomingDM = async (webhookData) => {
       : userInfo?.name || 'Instagram User';
     const userProfilePic = userInfo?.profile_pic || null;
 
-    const ownerId = getTenantOwnerId();
     // Find or create a conversation thread for this user. If a legacy
     // single-tenant unique index rejects the insert, drop it and retry once.
     const conversation = await retryAfterLegacyIndexRepair('IG DM', () =>
@@ -353,7 +357,7 @@ export const handleIncomingDM = async (webhookData) => {
       .slice(-11, -1) // exclude the message we just pushed
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const { reply } = await generateAIResponse(msgText, historyForAI);
+    const { reply } = await generateAIResponse(msgText, historyForAI, null, '', ownerId);
     const replyText = reply;
 
     // Optional configurable delay before sending reply

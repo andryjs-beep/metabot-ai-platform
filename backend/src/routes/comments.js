@@ -111,7 +111,7 @@ router.post('/:id/ai-reply', async (req, res, next) => {
     const comment = await Message.findOne({ _id: req.params.id, ownerId: req.user.id }).lean();
     if (!comment) return res.status(404).json({ success: false, error: 'Comment not found' });
 
-    const { reply, modelUsed } = await generateAIResponse(comment.content, []);
+    const { reply, modelUsed } = await generateAIResponse(comment.content, [], null, '', req.user.id);
 
     res.json({ success: true, data: { suggestion: reply, modelUsed } });
   } catch (error) {

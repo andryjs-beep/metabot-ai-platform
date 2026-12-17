@@ -189,7 +189,10 @@ router.get('/', async (req, res, next) => {
 // ─── GET /ads — Fetch active Meta Ads & their post/media IDs ─────────────────
 router.get('/ads', async (req, res) => {
   try {
-    const config = await BotConfig.getSingleton();
+    const ownerId = getTenantOwnerId();
+    const config = ownerId
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
     const token = config?.metaUserAccessToken;
 
     if (!token) {

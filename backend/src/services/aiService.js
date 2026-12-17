@@ -18,14 +18,26 @@ import { generateOpenAIResponse } from './openaiService.js';
  * @param {string} extraInstructions        - Optional task-specific rules (e.g. public comment replies).
  * @returns {Promise<{ reply: string, modelUsed: string }>}
  */
+import { getTenantOwnerId } from '../utils/tenantContext.js';
+
 export const generateAIResponse = async (
   userMessage,
   conversationHistory = [],
   overrideModel = null,
-  extraInstructions = ''
+  extraInstructions = '',
+  explicitOwnerId = null
 ) => {
-  // Fetch the singleton config (created with defaults if missing)
-  const config = await BotConfig.getSingleton();
+  // HARD TENANT BARRIER: AI must never run without an owner, and it must never
+  // use the config/catalog from another platform account.
+  const ownerId = explicitOwnerId || getTenantOwnerId();
+  if (!ownerId) {
+    throw new Error('IA bloqueada: no hay una cuenta/tenant explícita para generar la respuesta.');
+  }
+
+  const config = await BotConfig.getForUser(ownerId);
+  if (!config || String(config.ownerId) !== String(ownerId)) {
+    throw new Error('IA bloqueada: el BotConfig no pertenece al tenant activo.');
+  }
 
   const requestedModel = overrideModel || config.aiModel || 'gemini';
   const hasGeminiKey = Boolean(config.geminiApiKey || process.env.GEMINI_API_KEY);
@@ -47,8 +59,11 @@ export const generateAIResponse = async (
     }
   }
 
-  // Build a rich system prompt using business context
-  let systemPrompt = config.systemPrompt || 'Eres un asistente amable y profesional.';
+  // Build the tenant-owned system prompt from scratch. No global prompt,
+  // catalog or user history may leak from another platform account.
+  let systemPrompt = String(config.systemPrompt || 'Eres un asistente amable y profesional.').trim();
+
+  systemPrompt += `\n\nIDENTIDAD OBLIGATORIA: Eres el asistente exclusivo de este negocio. No menciones ni uses información de otra tienda, y no supongas productos o servicios que no aparezcan en Catálogos y productos disponibles para este tenant.`;
 
   if (config.businessName) {
     systemPrompt += `\n\nNegocio: ${config.businessName}.`;
@@ -62,9 +77,10 @@ export const generateAIResponse = async (
     systemPrompt += `\n\nTasa del día: 1 USD = ${config.exchangeRateBs} Bs. Los precios están en dólares ($), pero si el cliente pregunta el precio en bolívares o desea pagar en Bs., multiplica el precio en dólares por ${config.exchangeRateBs} e indícale el monto exacto en Bs. (también aceptamos pagos en dólares).`;
   }
 
-  // Inject active catalogs/products so AI can send ONLY the specific one the user asks for
+  // Inject only the catalog explicitly owned by this tenant.
+  const tenantOwnerId = String(config.ownerId);
   const products = await Product.find({
-    ...(config.ownerId && { ownerId: config.ownerId }),
+    ownerId: tenantOwnerId,
     isActive: true,
   })
     .select('name description price currency link category')

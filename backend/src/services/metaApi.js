@@ -16,9 +16,18 @@ const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
  * tenant context, so one account can never inherit another account's page.
  */
 const resolveMetaCredentials = async () => {
-  const hasTenantContext = Boolean(getTenantOwnerId());
+  const ownerId = getTenantOwnerId();
+  const hasTenantContext = Boolean(ownerId);
+
   try {
-    const config = await BotConfig.getSingleton();
+    const config = hasTenantContext
+      ? await BotConfig.getForUser(ownerId)
+      : await BotConfig.getSingleton();
+
+    if (hasTenantContext && (!config || String(config.ownerId) !== String(ownerId))) {
+      return { pageAccessToken: '', instagramAccountId: '', pageId: '' };
+    }
+
     return {
       pageAccessToken:
         config.metaPageAccessToken || (!hasTenantContext && process.env.META_PAGE_ACCESS_TOKEN) || '',
