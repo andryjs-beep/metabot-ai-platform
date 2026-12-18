@@ -17,6 +17,7 @@ import BotConfig from '../models/BotConfig.js';
 import User from '../models/User.js';
 import { hashPassword, verifyPassword, signJwt } from '../utils/authToken.js';
 import { requireAuth } from '../middleware/requireAuth.js';
+import { formatMetaGraphError, normalizeMetaGraphError } from '../utils/metaGraphError.js';
 import {
   findLegacyTenantIndexes,
   repairLegacyTenantIndexes,
@@ -27,6 +28,12 @@ const router = Router();
 const GRAPH_API_VERSION = 'v21.0';
 const GRAPH_BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 const OAUTH_DIALOG_URL = `https://www.facebook.com/${GRAPH_API_VERSION}/dialog/oauth`;
+
+const metaFetch = (url, options = {}) =>
+  fetch(url, {
+    ...options,
+    signal: options.signal || AbortSignal.timeout(12_000),
+  });
 
 const META_OAUTH_SCOPES = [
   'pages_show_list',
@@ -125,10 +132,10 @@ const fetchGrantedPages = async (userAccessToken, limit = 100) => {
       limit: String(limit),
       access_token: userAccessToken,
     });
-    const res = await fetch(`${GRAPH_BASE_URL}/me/accounts?${params}`);
+    const res = await metaFetch(`${GRAPH_BASE_URL}/me/accounts?${params}`);
     const data = await res.json();
     if (!res.ok) {
-      console.warn(`⚠️ [Meta /me/accounts] ${data?.error?.message || res.status}`);
+      console.warn(`⚠️ [Meta /me/accounts] ${formatMetaGraphError(normalizeMetaGraphError(data, res.status))}`);
       return null;
     }
     const mapped = mapGraphPages(Array.isArray(data?.data) ? data.data : []);
@@ -225,13 +232,17 @@ const validatePageAccess = async (pageId, pageAccessToken) => {
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.error;
 
   try {
-    const res = await fetch(
+    const res = await metaFetch(
       `${GRAPH_BASE_URL}/${pageId}/posts?limit=1&fields=id&access_token=${encodeURIComponent(
         pageAccessToken
       )}`
     );
     const data = await res.json();
-    const error = res.ok ? null : data?.error?.message || 'No se pudo validar el acceso a la Fanpage.';
+    const error = res.ok
+      ? null
+      : formatMetaGraphError(
+          normalizeMetaGraphError(data, res.status)
+        ) || 'No se pudo validar el acceso a la Fanpage.';
     pageAccessCache.set(cacheKey, { at: Date.now(), error });
     return error;
   } catch {
@@ -243,10 +254,10 @@ const validatePageAccess = async (pageId, pageAccessToken) => {
 const describePageAccessError = (error) => {
   if (!error) return null;
   if (/impersonating a user's page|pages_read_engagement|permission/i.test(error)) {
-    return 'Meta ya no tiene permisos sobre esta Fanpage. Pulsa "Reconectar cuenta" y deja marcadas TODAS las páginas de tus negocios; si desmarcas una, esa otra cuenta pierde el acceso.';
+    return `Meta no permite esta operación con los permisos actuales. Revisa los permisos de la app y reconecta si corresponde. Detalle Graph API: ${error}`;
   }
-  if (/expired|session|validating access token/i.test(error)) {
-    return 'La conexión con Meta expiró. Pulsa "Reconectar cuenta" para renovarla.';
+  if (/expired|session|validating access token|code 190/i.test(error)) {
+    return `La conexión con Meta puede haber expirado. Revisa la validez del token antes de reconectar. Detalle Graph API: ${error}`;
   }
   return `Meta reporta un problema con esta Fanpage: ${error}`;
 };
@@ -287,7 +298,7 @@ const fetchPageInstagramAccount = async (
       fields: 'instagram_business_account{id,username}',
       access_token: pageAccessToken,
     });
-    const res = await fetch(
+    const res = await metaFetch(
       `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}?${params.toString()}`
     );
     const data = await res.json();
@@ -296,7 +307,7 @@ const fetchPageInstagramAccount = async (
       const result = {
         id: '',
         username: '',
-        error: data?.error?.message || `HTTP ${res.status}`,
+        error: formatMetaGraphError(normalizeMetaGraphError(data, res.status)),
       };
       igLookupCache.set(cacheKey, { at: Date.now(), result });
       return result;
@@ -419,6 +430,14 @@ const hydrateMetaIdentity = async (config) => {
 
 const subscriptionCache = new Map();
 
+const fieldsForConfiguredApp = (snapshot, appId) => {
+  if (!snapshot?.ok) return [];
+  const app = appId
+    ? snapshot.apps.find((item) => String(item.id) === String(appId))
+    : null;
+  return app ? [...new Set(app.subscribed_fields || [])] : appId ? [] : snapshot.fields;
+};
+
 /**
  * Reads which apps are subscribed to a Page/IG and which webhook fields each
  * one has. Used to detect a connection that exists on paper but is not
@@ -427,16 +446,18 @@ const subscriptionCache = new Map();
 const readSubscribedApps = async (objectId, accessToken) => {
   try {
     const params = new URLSearchParams({ access_token: accessToken });
-    const res = await fetch(
+    const res = await metaFetch(
       `${GRAPH_BASE_URL}/${encodeURIComponent(objectId)}/subscribed_apps?${params.toString()}`
     );
     const data = await res.json();
     if (!res.ok) {
+      const graphError = normalizeMetaGraphError(data, res.status);
       return {
         ok: false,
         fields: [],
         apps: [],
-        error: data?.error?.message || `HTTP ${res.status}`,
+        error: formatMetaGraphError(graphError),
+        errorDetails: graphError,
       };
     }
     const apps = Array.isArray(data.data) ? data.data : [];
@@ -464,20 +485,26 @@ const subscribePageBestEffort = async (
       pageOk: false,
       pageError: 'Falta la Fanpage o su token de acceso.',
       pageFields: [],
+      pageFieldsBefore: [],
+      pageFieldsBeforeError: '',
       pageFieldsError: '',
+      pageFieldsErrorDetails: null,
       pageHasMessages: false,
       pageHasPostbacks: false,
       pageHasFeed: false,
       igOk: false,
       igError: '',
       igFields: [],
+      igFieldsBefore: [],
+      igFieldsBeforeError: '',
       igFieldsError: '',
+      igFieldsErrorDetails: null,
       igHasMessages: false,
       igHasPostbacks: false,
     };
   }
 
-  const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}:${igAccountId || ''}`;
+  const cacheKey = `${pageId}:${String(pageAccessToken).slice(-16)}:${igAccountId || ''}:${appId || ''}`;
   const cached = subscriptionCache.get(cacheKey);
   if (!force && cached && Date.now() - cached.at < 10 * 60 * 1000) {
     return cached.result;
@@ -487,85 +514,121 @@ const subscribePageBestEffort = async (
     pageOk: false,
     pageError: '',
     pageFields: [],
+    pageFieldsBefore: [],
+    pageFieldsBeforeError: '',
     pageFieldsError: '',
+    pageFieldsErrorDetails: null,
     pageHasMessages: false,
     pageHasPostbacks: false,
     pageHasFeed: false,
     igOk: false,
     igError: '',
     igFields: [],
+    igFieldsBefore: [],
+    igFieldsBeforeError: '',
     igFieldsError: '',
+    igFieldsErrorDetails: null,
     igHasMessages: false,
     igHasPostbacks: false,
   };
 
-  try {
-    const url = `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}/subscribed_apps`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        subscribed_fields: ['messages', 'messaging_postbacks', 'feed'],
-        access_token: pageAccessToken,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      result.pageOk = true;
-      console.log(`📡 [Meta Subscribe Page ${pageId}]`, data);
-    } else {
-      result.pageError = data?.error?.message || `HTTP ${res.status}`;
-      console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, result.pageError);
+  const requiredPageFields = ['messages', 'messaging_postbacks', 'feed'];
+  const pageBefore = await readSubscribedApps(pageId, pageAccessToken);
+  result.pageFieldsBefore = fieldsForConfiguredApp(pageBefore, appId);
+  result.pageFieldsBeforeError = pageBefore.error || '';
+  const pageFieldsToKeep = [...new Set([...result.pageFieldsBefore, ...requiredPageFields])];
+
+  if (!pageBefore.ok) {
+    result.pageError = pageBefore.error;
+    result.pageErrorDetails = pageBefore.errorDetails || null;
+    result.pageFieldsError = pageBefore.error;
+    result.pageFieldsErrorDetails = pageBefore.errorDetails || null;
+  } else if (requiredPageFields.every((field) => result.pageFieldsBefore.includes(field))) {
+    result.pageOk = true;
+  } else {
+    try {
+      const url = `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}/subscribed_apps`;
+      const res = await metaFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscribed_fields: pageFieldsToKeep,
+          access_token: pageAccessToken,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        result.pageOk = true;
+        console.log(`📡 [Meta Subscribe Page ${pageId}]`, data);
+      } else {
+        const details = normalizeMetaGraphError(data, res.status);
+        result.pageError = formatMetaGraphError(details);
+        result.pageErrorDetails = details;
+        console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, result.pageError);
+      }
+    } catch (err) {
+      result.pageError = err.message;
+      console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
     }
-  } catch (err) {
-    result.pageError = err.message;
-    console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
   }
 
   const pageSubs = await readSubscribedApps(pageId, pageAccessToken);
   result.pageFieldsError = pageSubs.error;
+  result.pageFieldsErrorDetails = pageSubs.errorDetails || null;
   if (pageSubs.ok) {
-    const ourApp =
-      (appId && pageSubs.apps.find((a) => String(a.id) === String(appId))) || null;
-    result.pageFields = ourApp ? ourApp.subscribed_fields || [] : pageSubs.fields;
+    result.pageFields = fieldsForConfiguredApp(pageSubs, appId);
     result.pageHasMessages = result.pageFields.includes('messages');
     result.pageHasPostbacks = result.pageFields.includes('messaging_postbacks');
     result.pageHasFeed = result.pageFields.includes('feed');
   }
 
   if (igAccountId) {
-    try {
-      const igUrl = `${GRAPH_BASE_URL}/${encodeURIComponent(igAccountId)}/subscribed_apps`;
-      const igRes = await fetch(igUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subscribed_fields: ['comments', 'messages', 'messaging_postbacks'],
-          access_token: pageAccessToken,
-        }),
-      });
-      const igData = await igRes.json();
-      if (igRes.ok) {
-        result.igOk = true;
-        console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igData);
-      } else {
-        result.igError = igData?.error?.message || `HTTP ${igRes.status}`;
-        console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, result.igError);
+    const requiredIgFields = ['comments', 'messages', 'messaging_postbacks'];
+    const igBefore = await readSubscribedApps(igAccountId, pageAccessToken);
+    result.igFieldsBefore = fieldsForConfiguredApp(igBefore, appId);
+    result.igFieldsBeforeError = igBefore.error || '';
+    const igFieldsToKeep = [...new Set([...result.igFieldsBefore, ...requiredIgFields])];
+
+    if (!igBefore.ok) {
+      result.igError = igBefore.error;
+      result.igErrorDetails = igBefore.errorDetails || null;
+      result.igFieldsError = igBefore.error;
+      result.igFieldsErrorDetails = igBefore.errorDetails || null;
+    } else if (requiredIgFields.every((field) => result.igFieldsBefore.includes(field))) {
+      result.igOk = true;
+    } else {
+      try {
+        const igUrl = `${GRAPH_BASE_URL}/${encodeURIComponent(igAccountId)}/subscribed_apps`;
+        const igRes = await metaFetch(igUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subscribed_fields: igFieldsToKeep,
+            access_token: pageAccessToken,
+          }),
+        });
+        const igData = await igRes.json();
+        if (igRes.ok) {
+          result.igOk = true;
+          console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igData);
+        } else {
+          const details = normalizeMetaGraphError(igData, igRes.status);
+          result.igError = formatMetaGraphError(details);
+          result.igErrorDetails = details;
+          console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, result.igError);
+        }
+      } catch (err) {
+        result.igError = err.message;
+        console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
       }
-    } catch (err) {
-      result.igError = err.message;
-      console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
     }
 
     const igSubs = await readSubscribedApps(igAccountId, pageAccessToken);
     result.igFieldsError = igSubs.error;
-    if (igSubs.ok) {
-      const ourApp =
-        (appId && igSubs.apps.find((a) => String(a.id) === String(appId))) || null;
-      result.igFields = ourApp ? ourApp.subscribed_fields || [] : igSubs.fields;
-      result.igHasMessages = result.igFields.includes('messages');
-      result.igHasPostbacks = result.igFields.includes('messaging_postbacks');
-    }
+    result.igFieldsErrorDetails = igSubs.errorDetails || null;
+    if (igSubs.ok) result.igFields = fieldsForConfiguredApp(igSubs, appId);
+    result.igHasMessages = result.igFields.includes('messages');
+    result.igHasPostbacks = result.igFields.includes('messaging_postbacks');
   }
 
   subscriptionCache.set(cacheKey, { at: Date.now(), result });
@@ -588,16 +651,18 @@ const getAppWebhookSubscriptions = async (appId, appSecret) => {
 
   try {
     const token = `${appId}|${appSecret}`;
-    const res = await fetch(
+    const res = await metaFetch(
       `${GRAPH_BASE_URL}/${encodeURIComponent(appId)}/subscriptions?access_token=${encodeURIComponent(
         token
       )}`
     );
     const data = await res.json();
     if (!res.ok) {
+      const errorDetails = normalizeMetaGraphError(data, res.status);
       return {
         ok: false,
-        error: data?.error?.message || `HTTP ${res.status}`,
+        error: formatMetaGraphError(errorDetails),
+        errorDetails,
         objects: {},
       };
     }
@@ -621,6 +686,152 @@ const getAppWebhookSubscriptions = async (appId, appSecret) => {
  * Outcome of the last comment processed for this tenant (shown in Settings so
  * it is clear whether a flow or the general AI answered a comment).
  */
+const toGraphDate = (epochSeconds) => {
+  const seconds = Number(epochSeconds);
+  return Number.isFinite(seconds) && seconds > 0
+    ? new Date(seconds * 1000).toISOString()
+    : null;
+};
+
+/**
+ * Inspect token metadata server-side. The token and app secret are never
+ * returned or logged; only validity, token class, expiry and granted scopes are.
+ */
+const inspectMetaToken = async (label, token, appId, appSecret) => {
+  if (!token) return { configured: false, checked: false, label };
+  if (!appId || !appSecret) {
+    return {
+      configured: true,
+      checked: false,
+      label,
+      error: 'Falta App ID o App Secret para consultar debug_token.',
+    };
+  }
+
+  try {
+    const appToken = `${appId}|${appSecret}`;
+    const params = new URLSearchParams({ input_token: token, access_token: appToken });
+    const res = await metaFetch(`${GRAPH_BASE_URL}/debug_token?${params.toString()}`);
+    const body = await res.json();
+    if (!res.ok) {
+      const errorDetails = normalizeMetaGraphError(body, res.status);
+      return { configured: true, checked: true, label, errorDetails, error: formatMetaGraphError(errorDetails) };
+    }
+
+    const data = body?.data || {};
+    return {
+      configured: true,
+      checked: true,
+      label,
+      isValid: data.is_valid === true,
+      type: data.type || '',
+      debugUserId: data.user_id ? String(data.user_id) : '',
+      tokenAppId: data.app_id ? String(data.app_id) : '',
+      appIdMatches: data.app_id ? String(data.app_id) === String(appId) : null,
+      expiresAt: toGraphDate(data.expires_at),
+      expiresNever: Number(data.expires_at) === 0,
+      dataAccessExpiresAt: toGraphDate(data.data_access_expires_at),
+      dataAccessNever: Number(data.data_access_expires_at) === 0,
+      issuedAt: toGraphDate(data.issued_at),
+      scopes: Array.isArray(data.scopes) ? data.scopes : [],
+      granularScopes: Array.isArray(data.granular_scopes)
+        ? data.granular_scopes.map((item) => ({
+            scope: item.scope || '',
+            targetIds: Array.isArray(item.target_ids) ? item.target_ids.map(String) : [],
+          }))
+        : [],
+      errorDetails: data.error ? normalizeMetaGraphError({ error: data.error }) : null,
+    };
+  } catch (error) {
+    return {
+      configured: true,
+      checked: false,
+      label,
+      error: error.message,
+    };
+  }
+};
+
+const inspectUserPermissions = async (userAccessToken) => {
+  if (!userAccessToken) return { checked: false, granted: [], declined: [] };
+  try {
+    const params = new URLSearchParams({ access_token: userAccessToken });
+    const res = await metaFetch(`${GRAPH_BASE_URL}/me/permissions?${params.toString()}`);
+    const body = await res.json();
+    if (!res.ok) {
+      const errorDetails = normalizeMetaGraphError(body, res.status);
+      return { checked: true, granted: [], declined: [], errorDetails, error: formatMetaGraphError(errorDetails) };
+    }
+    const permissions = Array.isArray(body?.data) ? body.data : [];
+    return {
+      checked: true,
+      granted: permissions.filter((item) => item.status === 'granted').map((item) => item.permission),
+      declined: permissions.filter((item) => item.status !== 'granted').map((item) => ({
+        permission: item.permission,
+        status: item.status || 'unknown',
+      })),
+    };
+  } catch (error) {
+    return { checked: false, granted: [], declined: [], error: error.message };
+  }
+};
+
+const inspectAppRoles = async (appId, appSecret) => {
+  if (!appId || !appSecret) return { checked: false, roles: [] };
+  try {
+    const appToken = `${appId}|${appSecret}`;
+    const params = new URLSearchParams({ access_token: appToken });
+    const res = await metaFetch(`${GRAPH_BASE_URL}/${encodeURIComponent(appId)}/roles?${params.toString()}`);
+    const body = await res.json();
+    if (!res.ok) {
+      const errorDetails = normalizeMetaGraphError(body, res.status);
+      return { checked: true, roles: [], error: formatMetaGraphError(errorDetails), errorDetails };
+    }
+
+    const roles = Array.isArray(body?.data) ? body.data : [];
+    return {
+      checked: true,
+      roles: roles.map((item) => ({
+        userId: String(item.user?.id || item.user || ''),
+        role: item.role || '',
+      })),
+    };
+  } catch (error) {
+    return { checked: false, roles: [], error: error.message };
+  }
+};
+
+const inspectTenantMetaTokens = async (config, appId, appSecret) => {
+  const [userToken, pageToken, userPermissions, appRoles] = await Promise.all([
+    inspectMetaToken('Facebook user token', config.metaUserAccessToken, appId, appSecret),
+    inspectMetaToken('Page token', config.metaPageAccessToken, appId, appSecret),
+    inspectUserPermissions(config.metaUserAccessToken),
+    inspectAppRoles(appId, appSecret),
+  ]);
+  const appRoleMatch = userToken.debugUserId
+    ? appRoles.roles.find((item) => item.userId === userToken.debugUserId)
+    : null;
+  const appRole = {
+    checked: appRoles.checked && Boolean(userToken.debugUserId),
+    hasRole: appRoleMatch ? true : appRoles.checked && userToken.debugUserId ? false : null,
+    role: appRoleMatch?.role || '',
+    ...(appRoles.error ? { error: appRoles.error } : {}),
+    ...(appRoles.errorDetails ? { errorDetails: appRoles.errorDetails } : {}),
+  };
+  delete userToken.debugUserId;
+  delete pageToken.debugUserId;
+
+  return {
+    appId: appId || null,
+    userToken,
+    pageToken,
+    userPermissions,
+    appRole,
+    reviewNotice:
+      'Meta exige App Review para usar la app con negocios/personas sin rol directo. La app debe estar publicada; debug_token no confirma el estado de App Review, pero se comprueba si el usuario que autorizó esta cuenta aparece en los roles de la app.',
+  };
+};
+
 const buildLastCommentInfo = (config) => ({
   at: config.metaLastCommentAt || null,
   platform: config.metaLastCommentPlatform || '',
@@ -779,6 +990,9 @@ const diagnoseMetaConnection = async (req, config) => {
     }
 
     if (igLookup.id || storedIgId) {
+      if (sub.igOk && !sub.igFieldsError && !sub.igFields.includes('comments')) {
+        notes.push('La cuenta de Instagram no muestra el campo "comments" en su suscripción directa.');
+      }
       if (!sub.igOk && sub.igError) {
         notes.push(
           `No se pudo suscribir la cuenta de Instagram directamente (${sub.igError}). Si la Fanpage sí está suscrita a "messages", los DMs de Instagram deberían llegar igual.`
@@ -799,6 +1013,21 @@ const diagnoseMetaConnection = async (req, config) => {
 
   // 4) App-level webhooks configured in the Meta App Dashboard
   const appWebhooks = await getAppWebhookSubscriptions(appId, appSecret);
+  const tokenDiagnostics = await inspectTenantMetaTokens(config, appId, appSecret);
+  for (const tokenInfo of [tokenDiagnostics.userToken, tokenDiagnostics.pageToken]) {
+    if (tokenInfo.checked && tokenInfo.isValid === false) {
+      warnings.push(`${tokenInfo.label}: Graph API informa que el token no es válido.`);
+    }
+    if (tokenInfo.checked && tokenInfo.appIdMatches === false) {
+      warnings.push(`${tokenInfo.label}: el token pertenece a otro Meta App ID (${tokenInfo.tokenAppId}).`);
+    }
+    if (tokenInfo.error) notes.push(`${tokenInfo.label}: ${tokenInfo.error}`);
+  }
+  if (tokenDiagnostics.appRole.checked && tokenDiagnostics.appRole.hasRole === false) {
+    notes.push('El usuario que autorizó esta conexión no aparece en los roles de la Meta App. Esto puede limitar webhooks si la app aún no tiene App Review/Advanced Access aprobado.');
+  } else if (tokenDiagnostics.appRole.error) {
+    notes.push(`No se pudo verificar el rol del usuario en la Meta App: ${tokenDiagnostics.appRole.error}`);
+  }
   const expectedCallbackUrl = `${getBackendBaseUrl(req)}/api/webhook`;
   const normalizeUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
 
@@ -826,6 +1055,12 @@ const diagnoseMetaConnection = async (req, config) => {
       }
       if (!entry.fields.includes('messages')) {
         notes.push(`La suscripción de la app para "${object}" no incluye el campo "messages".`);
+      }
+      if (object === 'instagram' && !entry.fields.includes('comments')) {
+        notes.push('La suscripción de la app para Instagram no incluye el campo "comments".');
+      }
+      if (object === 'page' && !entry.fields.includes('feed')) {
+        notes.push('La suscripción de la app para Page no incluye el campo "feed".');
       }
       if (object === 'instagram' && !entry.fields.includes('messaging_postbacks')) {
         notes.push('El webhook de Instagram de la app no incluye "messaging_postbacks"; Meta puede enviar el DM inicial sin notificar el clic del botón. Activa ese campo en Meta for Developers > Webhooks > Instagram.');
@@ -862,8 +1097,11 @@ const diagnoseMetaConnection = async (req, config) => {
           hasMessages: sub.pageHasMessages,
           hasPostbacks: sub.pageHasPostbacks,
           hasFeed: sub.pageHasFeed,
+          fieldsBeforeRepair: sub.pageFieldsBefore,
+          fieldsBeforeRepairError: sub.pageFieldsBeforeError || null,
           fields: sub.pageFields,
           error: sub.pageError || sub.pageFieldsError || null,
+          errorDetails: sub.pageErrorDetails || sub.pageFieldsErrorDetails || null,
         }
       : null,
     instagramWebhooks:
@@ -872,16 +1110,21 @@ const diagnoseMetaConnection = async (req, config) => {
             subscribed: sub.igOk,
             hasMessages: sub.igHasMessages,
             hasPostbacks: sub.igHasPostbacks,
+            fieldsBeforeRepair: sub.igFieldsBefore,
+            fieldsBeforeRepairError: sub.igFieldsBeforeError || null,
             fields: sub.igFields,
             error: sub.igError || sub.igFieldsError || null,
+            errorDetails: sub.igErrorDetails || sub.igFieldsErrorDetails || null,
           }
         : null,
     appWebhooks: {
       ok: appWebhooks.ok,
       error: appWebhooks.error || null,
+      errorDetails: appWebhooks.errorDetails || null,
       expectedCallbackUrl,
       objects: appWebhooks.objects,
     },
+    tokens: tokenDiagnostics,
     lastWebhookAt: config.metaLastWebhookAt || null,
     lastWebhookKind: config.metaLastWebhookKind || '',
     lastComment: buildLastCommentInfo(config),
@@ -1332,12 +1575,14 @@ router.get('/meta/callback', async (req, res) => {
       client_secret: appSecret,
       code: String(code),
     });
-    const shortTokenRes = await fetch(`${GRAPH_BASE_URL}/oauth/access_token?${tokenParams}`);
+    const shortTokenRes = await metaFetch(`${GRAPH_BASE_URL}/oauth/access_token?${tokenParams}`);
     const shortTokenData = await shortTokenRes.json();
 
     if (!shortTokenRes.ok || !shortTokenData.access_token) {
       return redirectWithError(
-        shortTokenData?.error?.message || 'No se pudo obtener el token de acceso de Facebook.'
+        shortTokenData?.error
+          ? formatMetaGraphError(normalizeMetaGraphError(shortTokenData, shortTokenRes.status))
+          : 'No se pudo obtener el token de acceso de Facebook.'
       );
     }
 
@@ -1348,9 +1593,16 @@ router.get('/meta/callback', async (req, res) => {
       client_secret: appSecret,
       fb_exchange_token: shortTokenData.access_token,
     });
-    const longTokenRes = await fetch(`${GRAPH_BASE_URL}/oauth/access_token?${longTokenParams}`);
+    const longTokenRes = await metaFetch(`${GRAPH_BASE_URL}/oauth/access_token?${longTokenParams}`);
     const longTokenData = await longTokenRes.json();
-    const userAccessToken = longTokenData?.access_token || shortTokenData.access_token;
+    if (!longTokenRes.ok || !longTokenData?.access_token) {
+      return redirectWithError(
+        longTokenData?.error
+          ? `Meta no pudo emitir un token de larga duración: ${formatMetaGraphError(normalizeMetaGraphError(longTokenData, longTokenRes.status))}`
+          : 'Meta no emitió un token de larga duración. No se guardó el token temporal para evitar una conexión que expire en poco tiempo.'
+      );
+    }
+    const userAccessToken = longTokenData.access_token;
 
     // 3. Fetch Fanpages and their linked Instagram Business accounts
     const accountsParams = new URLSearchParams({
@@ -1358,12 +1610,14 @@ router.get('/meta/callback', async (req, res) => {
       limit: '100',
       access_token: userAccessToken,
     });
-    const pagesRes = await fetch(`${GRAPH_BASE_URL}/me/accounts?${accountsParams}`);
+    const pagesRes = await metaFetch(`${GRAPH_BASE_URL}/me/accounts?${accountsParams}`);
     const pagesData = await pagesRes.json();
 
     if (!pagesRes.ok) {
       return redirectWithError(
-        pagesData?.error?.message || 'No se pudieron obtener tus Fanpages de Facebook.'
+        pagesData?.error
+          ? formatMetaGraphError(normalizeMetaGraphError(pagesData, pagesRes.status))
+          : 'No se pudieron obtener tus Fanpages de Facebook.'
       );
     }
 
@@ -1376,7 +1630,7 @@ router.get('/meta/callback', async (req, res) => {
         limit: '100',
         access_token: userAccessToken,
       });
-      const basicRes = await fetch(`${GRAPH_BASE_URL}/me/accounts?${basicParams}`);
+      const basicRes = await metaFetch(`${GRAPH_BASE_URL}/me/accounts?${basicParams}`);
       const basicData = await basicRes.json();
       if (basicRes.ok && Array.isArray(basicData.data)) {
         rawPages = basicData.data;
@@ -1391,7 +1645,7 @@ router.get('/meta/callback', async (req, res) => {
         const debugUrl = `${GRAPH_BASE_URL}/debug_token?input_token=${encodeURIComponent(
           userAccessToken
         )}&access_token=${encodeURIComponent(appToken)}`;
-        const debugRes = await fetch(debugUrl);
+        const debugRes = await metaFetch(debugUrl);
         const debugData = await debugRes.json();
         const granular = debugData?.data?.granular_scopes || [];
         const pageIds = [
@@ -1407,7 +1661,7 @@ router.get('/meta/callback', async (req, res) => {
             const pUrl = `${GRAPH_BASE_URL}/${pid}?fields=id,name,access_token,instagram_business_account{id,username}&access_token=${encodeURIComponent(
               userAccessToken
             )}`;
-            const pRes = await fetch(pUrl);
+            const pRes = await metaFetch(pUrl);
             let pData = await pRes.json();
 
             if (!pRes.ok || !pData?.id) {
@@ -1415,12 +1669,12 @@ router.get('/meta/callback', async (req, res) => {
               const pBasicUrl = `${GRAPH_BASE_URL}/${pid}?fields=id,name,access_token&access_token=${encodeURIComponent(
                 userAccessToken
               )}`;
-              const pBasicRes = await fetch(pBasicUrl);
+              const pBasicRes = await metaFetch(pBasicUrl);
               const pBasicData = await pBasicRes.json();
               if (pBasicRes.ok && pBasicData?.id) {
                 pData = pBasicData;
               } else if (pData?.error?.message) {
-                debugDiagnostic += ` [Page ${pid}: ${pData.error.message}]`;
+                debugDiagnostic += ` [Page ${pid}: ${formatMetaGraphError(normalizeMetaGraphError(pData, pRes.status))}]`;
               }
             }
 
@@ -1444,7 +1698,7 @@ router.get('/meta/callback', async (req, res) => {
         ];
         if (rawPages.length === 1 && !rawPages[0].instagram_business_account?.id && igIds.length > 0) {
           try {
-            const igRes = await fetch(
+            const igRes = await metaFetch(
               `${GRAPH_BASE_URL}/${igIds[0]}?fields=id,username&access_token=${encodeURIComponent(
                 userAccessToken
               )}`
@@ -1470,7 +1724,7 @@ router.get('/meta/callback', async (req, res) => {
     if (detectedPages.length === 0) {
       let permSummary = '';
       try {
-        const permRes = await fetch(
+        const permRes = await metaFetch(
           `${GRAPH_BASE_URL}/me/permissions?access_token=${encodeURIComponent(userAccessToken)}`
         );
         const permData = await permRes.json();

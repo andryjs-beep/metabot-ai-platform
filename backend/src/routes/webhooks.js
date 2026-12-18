@@ -23,46 +23,117 @@ import { handlePostbackEvent } from '../services/automationService.js';
 const router = Router();
 
 // ─── GET /api/webhook — Meta Verification ─────────────────────────────────────
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
+  const token = String(req.query['hub.verify_token'] || '');
   const challenge = req.query['hub.challenge'];
 
-  if (mode === 'subscribe' && token === process.env.META_VERIFY_TOKEN) {
-    console.log('✅ Meta webhook verified successfully');
-    // Must return the challenge as plain text (not JSON)
-    return res.status(200).send(challenge);
+  if (mode !== 'subscribe' || !token) {
+    console.warn('⚠️  Webhook verification failed — invalid token or mode');
+    return res.status(403).json({ error: 'Verification failed' });
   }
 
-  console.warn('⚠️  Webhook verification failed — invalid token or mode');
-  return res.status(403).json({ error: 'Verification failed' });
+  try {
+    const configuredToken = process.env.META_VERIFY_TOKEN;
+    const tenantTokenExists = configuredToken === token
+      ? true
+      : Boolean(await BotConfig.exists({ metaVerifyToken: token }));
+    if (!tenantTokenExists) {
+      console.warn('⚠️  Webhook verification failed — token is not configured');
+      return res.status(403).json({ error: 'Verification failed' });
+    }
+
+    console.log('✅ Meta webhook verified successfully');
+    // Meta requires the challenge as plain text, not JSON.
+    return res.status(200).send(challenge);
+  } catch (error) {
+    console.error('❌ Could not check Meta webhook verify token:', error.message);
+    return res.status(503).json({ error: 'Webhook verification temporarily unavailable' });
+  }
 });
 
 // ─── POST /api/webhook — Incoming Events ──────────────────────────────────────
-const verifyMetaSignature = (req) => {
-  const appSecret = process.env.META_APP_SECRET;
-  if (!appSecret) return true; // Skip only if META_APP_SECRET is not configured on server
-  const signature = req.headers['x-hub-signature-256'];
-  if (!signature || typeof signature !== 'string' || !req.rawBody) return false;
-  const expected =
-    'sha256=' + crypto.createHmac('sha256', appSecret).update(req.rawBody).digest('hex');
-  const sigBuf = Buffer.from(signature);
-  const expBuf = Buffer.from(expected);
-  return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+const getWebhookIdentityIds = (body) => [
+  ...(Array.isArray(body?.entry) ? body.entry : []).flatMap((entry) => [
+    entry?.id,
+    ...(entry?.messaging || []).map((event) => event?.recipient?.id),
+    ...(entry?.standby || []).map((event) => event?.recipient?.id),
+    ...(entry?.changes || []).map((change) => change?.value?.recipient?.id),
+  ]),
+].filter(Boolean).map(String);
+
+export const signatureMatchesSecret = (signature, rawBody, appSecret) => {
+  if (!signature || !rawBody || !appSecret) return false;
+  const expected = Buffer.from(
+    `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`
+  );
+  const received = Buffer.from(String(signature));
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 };
 
-router.post('/', (req, res) => {
-  if (!verifyMetaSignature(req)) {
-    console.warn('⚠️  Rejected webhook with invalid X-Hub-Signature-256');
+export const verifyMetaSignature = async (req, body = req.body) => {
+  const signature = req.headers['x-hub-signature-256'];
+  if (!signature || typeof signature !== 'string' || !req.rawBody) return false;
+
+  const globalSecret = process.env.META_APP_SECRET;
+  if (globalSecret && signatureMatchesSecret(signature, req.rawBody, globalSecret)) {
+    return true;
+  }
+
+  const globalSecretConfigured = Boolean(globalSecret);
+  const secrets = new Set();
+  const ids = [...new Set(getWebhookIdentityIds(body))];
+  if (ids.length > 0) {
+    const configs = await BotConfig.find({
+      $or: [
+        { metaPageId: { $in: ids } },
+        { metaInstagramAccountId: { $in: ids } },
+      ],
+    })
+      .select('metaAppSecret')
+      .lean();
+    for (const config of configs) {
+      if (config.metaAppSecret) secrets.add(config.metaAppSecret);
+    }
+  }
+
+  // Keep the legacy no-secret deployment behavior, but make the insecure
+  // configuration visible rather than silently pretending HMAC was checked.
+  if (secrets.size === 0) {
+    if (globalSecretConfigured) return false;
+    const tenantSecretConfigured = await BotConfig.exists({
+      metaAppSecret: { $exists: true, $nin: ['', null] },
+    });
+    if (tenantSecretConfigured) return false;
+    console.warn('⚠️ META_APP_SECRET is not configured; webhook signature validation is disabled.');
+    return true;
+  }
+
+  return [...secrets].some((secret) =>
+    signatureMatchesSecret(signature, req.rawBody, secret)
+  );
+};
+
+router.post('/', async (req, res) => {
+  const body = req.body;
+  let validSignature = false;
+  try {
+    validSignature = await verifyMetaSignature(req, body);
+  } catch (error) {
+    console.error('❌ Could not resolve tenant Meta secret for webhook signature:', error.message);
+    return res.status(503).json({ success: false, error: 'Webhook validation temporarily unavailable' });
+  }
+
+  if (!validSignature) {
+    console.warn(
+      `⚠️ Rejected Meta webhook signature; object=${body?.object || 'unknown'}, entries=${body?.entry?.length || 0}`
+    );
     return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
   }
 
-  const body = req.body;
-
-  // Always acknowledge immediately so Meta doesn't retry
+  // Acknowledge quickly to meet Meta's webhook deadline; downstream processing
+  // is isolated and logs failures after this response.
   res.status(200).json({ received: true });
-
-  // Process events asynchronously (don't await — we already responded)
   setImmediate(() => processWebhookEvent(body));
 });
 
@@ -85,7 +156,8 @@ const fetchActualPageIg = async (pageId, pageAccessToken) => {
       access_token: pageAccessToken,
     });
     const res = await fetch(
-      `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}?${params.toString()}`
+      `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}?${params.toString()}`,
+      { signal: AbortSignal.timeout(8_000) }
     );
     const data = await res.json();
     const ig = res.ok ? data?.instagram_business_account : null;
@@ -94,7 +166,8 @@ const fetchActualPageIg = async (pageId, pageAccessToken) => {
       : { id: '', username: '' };
     pageIgCache.set(cacheKey, { at: Date.now(), result });
     return result;
-  } catch {
+  } catch (error) {
+    console.warn(`⚠️ [Webhook] Could not verify IG link for Page ${pageId}: ${error.message}`);
     return { id: '', username: '' };
   }
 };
@@ -110,7 +183,9 @@ const discoverPageFromToken = async (pageAccessToken) => {
       fields: 'id,name,instagram_business_account{id,username}',
       access_token: pageAccessToken,
     });
-    const res = await fetch(`${GRAPH_BASE_URL}/me?${params.toString()}`);
+    const res = await fetch(`${GRAPH_BASE_URL}/me?${params.toString()}`, {
+      signal: AbortSignal.timeout(8_000),
+    });
     const data = await res.json();
     if (res.ok && data?.id && data?.instagram_business_account?.id) {
       return {
@@ -120,8 +195,8 @@ const discoverPageFromToken = async (pageAccessToken) => {
         igUsername: data.instagram_business_account.username || '',
       };
     }
-  } catch {
-    // ignore
+  } catch (error) {
+    console.warn(`⚠️ [Webhook] Legacy Page discovery failed: ${error.message}`);
   }
   return null;
 };
@@ -130,6 +205,7 @@ const collectEntryIds = (entry) =>
   [
     entry?.id,
     ...(entry?.messaging || []).map((m) => m?.recipient?.id),
+    ...(entry?.standby || []).map((m) => m?.recipient?.id),
     ...(entry?.changes || []).map((c) => c?.value?.recipient?.id),
   ].filter(Boolean);
 
@@ -143,9 +219,9 @@ export const getMessagingEventDedupeId = (platform, event, tenantId = '') => {
   if (event?.postback) {
     const senderId = event.sender?.id;
     const payload = event.postback?.payload;
-    const timestamp = event.timestamp;
-    if (!senderId || !payload || !timestamp) return null;
-    return `${platform}:${tenantScope}:pb:${senderId}:${payload}:${timestamp}`;
+    const clickIdentity = event.timestamp || event.postback?.mid || event.message?.mid;
+    if (!senderId || !payload || !clickIdentity) return null;
+    return `${platform}:${tenantScope}:pb:${senderId}:${payload}:${clickIdentity}`;
   }
   const mid = event?.message?.mid;
   return mid ? `${platform}:${tenantScope}:m:${mid}` : null;
@@ -228,8 +304,10 @@ const recoverTenantIdentity = async (platform, idStr) => {
             );
             return { ...c, ...updates };
           }
-        } catch {
-          // Non-critical: try the next config.
+        } catch (error) {
+          console.warn(
+            `⚠️ [Webhook] Could not verify IG identity for Page ${c.metaPageId || '(unknown)'} / tenant ${c.ownerId}: ${error.message}`
+          );
         }
       }
       return null;
@@ -273,7 +351,8 @@ const recoverTenantIdentity = async (platform, idStr) => {
       }
     }
     return null;
-  } catch {
+  } catch (error) {
+    console.warn(`⚠️ [Webhook] Tenant identity recovery failed for ${platform}:${idStr}: ${error.message}`);
     return null;
   }
 };
@@ -353,13 +432,15 @@ const resolveTenantForEntry = async (platform, entryIds) => {
 
 // In-memory deduplication for webhook event IDs (prevents duplicate processing on Meta retries)
 const seenEventIds = new Map();
+let lastEventPruneAt = 0;
 const isDuplicateEvent = (id) => {
   if (!id) return false;
   const now = Date.now();
-  if (seenEventIds.size > 2000) {
-    for (const [k, ts] of seenEventIds.entries()) {
-      if (now - ts > 10 * 60 * 1000) seenEventIds.delete(k);
+  if (seenEventIds.size > 0 && now - lastEventPruneAt > 60_000) {
+    for (const [key, timestamp] of seenEventIds.entries()) {
+      if (now - timestamp > 10 * 60 * 1000) seenEventIds.delete(key);
     }
+    lastEventPruneAt = now;
   }
   if (seenEventIds.has(id)) return true;
   // Reserve while processing so simultaneous deliveries cannot both send the
@@ -401,6 +482,30 @@ const isOwnAccount = (id, config, entryId) => {
   );
 };
 
+const describeMessagingEvent = (event) => {
+  if (event?.postback) return 'postback';
+  if (event?.message?.quick_reply) return 'quick_reply';
+  if (event?.message?.is_echo || event?.message?.is_self) return 'echo';
+  if (event?.message?.admin_text || event?.message?.handoff_reason) return 'handoff';
+  if (event?.message) return 'message';
+  if (event?.pass_thread_control) return 'pass_thread_control';
+  if (event?.take_thread_control) return 'take_thread_control';
+  if (event?.request_thread_control) return 'request_thread_control';
+  if (event?.read) return 'read';
+  if (event?.delivery) return 'delivery';
+  if (event?.reaction) return 'reaction';
+  return 'unknown';
+};
+
+const logStandbyEvents = (platform, entry) => {
+  for (const event of entry?.standby || []) {
+    const sender = event?.sender?.id ? `…${String(event.sender.id).slice(-5)}` : 'unknown';
+    console.warn(
+      `📥 [${platform} Webhook] standby event received and intentionally not answered; kind=${describeMessagingEvent(event)}, entry=${entry?.id || 'unknown'}, sender=${sender}`
+    );
+  }
+};
+
 export const processMessagingEvent = async ({
   event,
   platform,
@@ -414,14 +519,26 @@ export const processMessagingEvent = async ({
   const senderId = event.sender?.id;
   if (isOwnAccount(senderId, config, entryId)) return;
   if (event.message?.is_echo || event.message?.is_self) return;
-
-  const dedupeId = getMessagingEventDedupeId(platform === 'instagram' ? 'ig' : 'fb', event, config.ownerId);
-  if (dedupeId && isDuplicateEvent(dedupeId)) {
-    console.info(`↩️ [${platform} Webhook] Evento duplicado ignorado (${event.postback ? 'postback' : 'message'}).`);
+  if (event.message?.admin_text || event.message?.handoff_reason) {
+    console.info(
+      `ℹ️ [${platform} Webhook] Handoff context received; not treated as a customer DM (entry=${entryId || 'unknown'}).`
+    );
+    return;
+  }
+  if (event.message?.is_deleted || event.message?.is_unsupported) {
+    console.info(
+      `ℹ️ [${platform} Webhook] ${event.message.is_deleted ? 'deleted' : 'unsupported'} message ignored (entry=${entryId || 'unknown'}).`
+    );
     return;
   }
 
-  const eventKind = event.postback ? 'postback' : event.message ? 'message' : 'other';
+  const dedupeId = getMessagingEventDedupeId(platform === 'instagram' ? 'ig' : 'fb', event, config.ownerId);
+  if (dedupeId && isDuplicateEvent(dedupeId)) {
+    console.info(`↩️ [${platform} Webhook] Evento duplicado ignorado (${describeMessagingEvent(event)}).`);
+    return;
+  }
+
+  const eventKind = describeMessagingEvent(event);
   const maskedSender = senderId ? `…${String(senderId).slice(-5)}` : 'unknown';
   console.info(`📨 [${platform} Webhook] ${eventKind} recibido; sender=${maskedSender}.`);
 
@@ -465,13 +582,10 @@ const describeWebhookEntry = (platform, entry) => {
     }
   }
   for (const event of entry.messaging || []) {
-    if (event.postback) kinds.push('Botón');
-    else if (event.message?.is_echo) kinds.push('Eco');
-    else if (event.message) kinds.push('DM');
-    else if (event.reaction) kinds.push('Reacción');
-    else if (event.read) kinds.push('Leído');
-    else if (event.delivery) kinds.push('Entrega');
-    else kinds.push('Evento');
+    kinds.push(describeMessagingEvent(event));
+  }
+  for (const event of entry.standby || []) {
+    kinds.push(`Standby:${describeMessagingEvent(event)}`);
   }
   const unique = [...new Set(kinds)];
   return unique.length ? `${unique.join('/')} de ${label}` : `Evento de ${label}`;
@@ -483,14 +597,28 @@ const describeWebhookEntry = (platform, entry) => {
  */
 const processWebhookEvent = async (body) => {
   try {
-    if (!body || !body.object) return;
+    if (!body || !body.object) {
+      console.warn('⚠️ Webhook payload has no object; event ignored.');
+      return;
+    }
     console.log(`📩 Webhook received: object=${body.object}, entries=${body.entry?.length || 0}`);
+
+    if (!['instagram', 'page'].includes(body.object)) {
+      console.warn(`⚠️ Unsupported Meta webhook object=${body.object}; no handler is registered.`);
+      return;
+    }
 
     // ── Instagram ────────────────────────────────────────────────────────────
     if (body.object === 'instagram') {
       for (const entry of body.entry || []) {
         const entryIds = collectEntryIds(entry);
-        const config = await resolveTenantForEntry('instagram', entryIds);
+        let config;
+        try {
+          config = await resolveTenantForEntry('instagram', entryIds);
+        } catch (error) {
+          console.error(`❌ [Instagram Webhook entry=${entry?.id || 'unknown'}] Tenant lookup failed:`, error.message);
+          continue;
+        }
         if (!config) {
           console.warn(
             `⚠️  No tenant found for Instagram entry IDs=${entryIds.join(', ') || entry?.id || 'unknown'}`
@@ -498,7 +626,7 @@ const processWebhookEvent = async (body) => {
           continue;
         }
         console.log(
-          `🔍 [IG entry=${entry.id}] changes=${(entry.changes || []).map((c) => c.field).join(',') || 'none'} messaging=${entry.messaging?.length || 0}`
+          `🔍 [IG entry=${entry.id}] changes=${(entry.changes || []).map((c) => c.field).join(',') || 'none'} messaging=${entry.messaging?.length || 0} standby=${entry.standby?.length || 0} tenant=${config.ownerId}`
         );
         await BotConfig.updateOne(
           { _id: config._id },
@@ -508,13 +636,19 @@ const processWebhookEvent = async (body) => {
               metaLastWebhookKind: describeWebhookEntry('instagram', entry),
             },
           }
-        ).catch(() => {});
+        ).catch((error) => {
+          console.warn(`⚠️ [IG Webhook entry=${entry.id}] Could not persist webhook diagnostic: ${error.message}`);
+        });
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Instagram comments and messaging callbacks may arrive in changes[].
           for (const change of entry.changes || []) {
             if (change.field === 'comments') {
               const cid = change.value?.id || change.value?.comment_id;
+              if (!cid) {
+                console.warn(`⚠️ [Instagram Webhook entry=${entry.id}] Comment event has no comment id.`);
+                continue;
+              }
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`ig_c:${config.ownerId}:${cid}`)) continue;
               try {
@@ -544,6 +678,7 @@ const processWebhookEvent = async (body) => {
               handleDM: handleIncomingDM,
             });
           }
+          logStandbyEvents('Instagram', entry);
         });
       }
     }
@@ -552,13 +687,22 @@ const processWebhookEvent = async (body) => {
     if (body.object === 'page') {
       for (const entry of body.entry || []) {
         const entryIds = collectEntryIds(entry);
-        const config = await resolveTenantForEntry('page', entryIds);
+        let config;
+        try {
+          config = await resolveTenantForEntry('page', entryIds);
+        } catch (error) {
+          console.error(`❌ [Page Webhook entry=${entry?.id || 'unknown'}] Tenant lookup failed:`, error.message);
+          continue;
+        }
         if (!config) {
           console.warn(
             `⚠️  No tenant found for Facebook Page entry IDs=${entryIds.join(', ') || entry?.id || 'unknown'}`
           );
           continue;
         }
+        console.log(
+          `🔍 [Page entry=${entry.id}] changes=${(entry.changes || []).map((c) => c.field).join(',') || 'none'} messaging=${entry.messaging?.length || 0} standby=${entry.standby?.length || 0} tenant=${config.ownerId}`
+        );
         await BotConfig.updateOne(
           { _id: config._id },
           {
@@ -567,19 +711,28 @@ const processWebhookEvent = async (body) => {
               metaLastWebhookKind: describeWebhookEntry('facebook', entry),
             },
           }
-        ).catch(() => {});
+        ).catch((error) => {
+          console.warn(`⚠️ [Page Webhook entry=${entry.id}] Could not persist webhook diagnostic: ${error.message}`);
+        });
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Facebook comments and messaging callbacks may arrive in changes[].
           for (const change of entry.changes || []) {
             if (change.field === 'feed' && change.value?.item === 'comment') {
               const cid = change.value?.comment_id || change.value?.id;
+              if (!cid) {
+                console.warn(`⚠️ [Page Webhook entry=${entry.id}] Comment event has no comment id.`);
+                continue;
+              }
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`fb_c:${config.ownerId}:${cid}`)) continue;
               try {
                 await handleFBComment(change);
               } catch (error) {
-                console.error(`❌ [Facebook Webhook] Error procesando comentario ${cid || 'unknown'}:`, error.message);
+                console.error(
+                  `❌ [Facebook Webhook page=${entry.id} tenant=${config.ownerId}] Error procesando comentario ${cid || 'unknown'}:`,
+                  error.message
+                );
               }
             }
             for (const messagingEvent of extractMessagingEventsFromChange(change)) {
@@ -603,6 +756,7 @@ const processWebhookEvent = async (body) => {
               handleDM: handleFBDM,
             });
           }
+          logStandbyEvents('Facebook', entry);
         });
       }
     }

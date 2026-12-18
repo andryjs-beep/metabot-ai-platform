@@ -1123,7 +1123,7 @@ export default function Settings() {
                     label="Webhook Fanpage (DMs)"
                     value={
                       diagnostic.pageWebhooks?.fields?.length
-                        ? diagnostic.pageWebhooks.fields.join(', ')
+                        ? `Antes: ${diagnostic.pageWebhooks.fieldsBeforeRepairError ? `no leído (${diagnostic.pageWebhooks.fieldsBeforeRepairError})` : (diagnostic.pageWebhooks.fieldsBeforeRepair || []).join(', ') || 'ninguno'} · Ahora: ${diagnostic.pageWebhooks.fields.join(', ')}`
                         : diagnostic.pageWebhooks?.error || 'Sin datos'
                     }
                   />
@@ -1135,7 +1135,7 @@ export default function Settings() {
                     label="Webhook Instagram (DMs y clics de botones)"
                     value={
                       diagnostic.instagramWebhooks?.fields?.length
-                        ? diagnostic.instagramWebhooks.fields.join(', ')
+                        ? `Antes: ${diagnostic.instagramWebhooks.fieldsBeforeRepairError ? `no leído (${diagnostic.instagramWebhooks.fieldsBeforeRepairError})` : (diagnostic.instagramWebhooks.fieldsBeforeRepair || []).join(', ') || 'ninguno'} · Ahora: ${diagnostic.instagramWebhooks.fields.join(', ')}`
                         : diagnostic.pageWebhooks?.hasMessages
                           ? `Usa la suscripción de la Fanpage${diagnostic.pageWebhooks?.hasPostbacks ? ' (incluye postbacks)' : ' (sin postbacks)'}`
                           : diagnostic.instagramWebhooks?.error || 'Sin datos'
@@ -1151,10 +1151,46 @@ export default function Settings() {
                         const entry = diagnostic.appWebhooks.objects?.[obj]
                         return `${obj}: ${
                           entry ? (entry.active ? 'activo' : 'inactivo') : 'sin configurar'
-                        }`
+                        }${entry?.fields?.length ? ` [${entry.fields.join(', ')}]` : ''}`
                       })
                       .join(' · ')}
                   </p>
+                )}
+
+                {diagnostic.tokens && (
+                  <div className="space-y-2 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-xs text-gray-700 dark:text-gray-300">
+                    <b>Tokens de Meta (metadatos; nunca se muestran los valores secretos)</b>
+                    {[diagnostic.tokens.userToken, diagnostic.tokens.pageToken].map((token) => (
+                      <div key={token.label}>
+                        <b>{token.label}:</b>{' '}
+                        {!token.configured
+                          ? 'no guardado'
+                          : !token.checked
+                            ? `no se pudo consultar${token.error ? ` — ${token.error}` : ''}`
+                            : `${token.isValid ? 'válido' : 'inválido'} · tipo ${token.type || 'desconocido'} · app ${token.tokenAppId || 'desconocida'}${token.appIdMatches === false ? ' (no coincide)' : ''} · vence ${token.expiresAt ? new Date(token.expiresAt).toLocaleString() : token.expiresNever ? 'no expira (según Graph)' : 'sin fecha reportada'} · acceso a datos ${token.dataAccessExpiresAt ? new Date(token.dataAccessExpiresAt).toLocaleString() : token.dataAccessNever ? 'no expira (según Graph)' : 'sin fecha reportada'}`}
+                        {token.scopes?.length > 0 && (
+                          <p className="mt-1 break-words">Scopes: {token.scopes.join(', ')}</p>
+                        )}
+                        {token.granularScopes?.length > 0 && (
+                          <p className="mt-1 break-words">
+                            Permisos por activo: {token.granularScopes.map((item) => `${item.scope} → ${item.targetIds.join(', ') || 'sin target'}`).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                    {diagnostic.tokens.userPermissions?.checked && (
+                      <p className="break-words">
+                        Permisos del usuario: {diagnostic.tokens.userPermissions.granted.join(', ') || 'ninguno'}
+                        {diagnostic.tokens.userPermissions.declined?.length > 0 && ` · No otorgados: ${diagnostic.tokens.userPermissions.declined.map((item) => `${item.permission} (${item.status})`).join(', ')}`}
+                      </p>
+                    )}
+                    {diagnostic.tokens.appRole?.checked && (
+                      <p>
+                        Rol del usuario que autorizó la app: {diagnostic.tokens.appRole.hasRole ? diagnostic.tokens.appRole.role || 'sí' : 'no aparece en los roles de esta app'}
+                      </p>
+                    )}
+                    <p>{diagnostic.tokens.reviewNotice}</p>
+                  </div>
                 )}
 
                 {diagnostic.repaired?.map((msg, i) => (

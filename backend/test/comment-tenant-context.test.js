@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import Automation from '../src/models/Automation.js';
 import BotConfig from '../src/models/BotConfig.js';
 import Conversation from '../src/models/Conversation.js';
@@ -11,9 +12,13 @@ import {
   extractMessagingEventsFromChange,
   getMessagingEventDedupeId,
   processMessagingEvent,
+  signatureMatchesSecret,
+  verifyMetaSignature,
 } from '../src/routes/webhooks.js';
 import { tryHandleButtonClickMessage } from '../src/services/automationService.js';
-import { buildButtonMessagePayload } from '../src/services/metaApi.js';
+import { buildButtonMessagePayload, selectInstagramButtonEndpointId } from '../src/services/metaApi.js';
+import { isMetaWebhookRequest } from '../src/utils/webhookRequest.js';
+import { formatMetaGraphError, normalizeMetaGraphError } from '../src/utils/metaGraphError.js';
 
 const withTenantConfig = async (ownerId, config, run) => {
   const original = BotConfig.getForUser;
@@ -30,6 +35,65 @@ const withTenantConfig = async (ownerId, config, run) => {
   }
   return lookedUpOwners;
 };
+
+test('Meta webhook rate-limit exclusion matches only the exact callback path', () => {
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/webhook' }), true);
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/webhook?hub.verify_token=hidden' }), true);
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/webhook/' }), true);
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/webhook/extra' }), false);
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/webhook-not-real' }), false);
+  assert.equal(isMetaWebhookRequest({ originalUrl: '/api/messages/conversations' }), false);
+});
+
+test('Meta Graph API error diagnostics preserve code, subcode and trace id without credentials', () => {
+  const details = normalizeMetaGraphError(
+    { error: { code: 200, error_subcode: 1234, type: 'OAuthException', message: 'Permission denied', fbtrace_id: 'trace-1' } },
+    403
+  );
+  assert.deepEqual(details, {
+    code: 200,
+    errorSubcode: 1234,
+    type: 'OAuthException',
+    message: 'Permission denied',
+    fbtraceId: 'trace-1',
+    httpStatus: 403,
+  });
+  assert.match(formatMetaGraphError(details), /code 200/);
+  assert.match(formatMetaGraphError(details), /subcode 1234/);
+  assert.doesNotMatch(formatMetaGraphError(details), /access_token|app_secret/i);
+});
+
+test('Meta webhook HMAC can be checked against a tenant-specific app secret', async () => {
+  const originalFind = BotConfig.find;
+  const originalEnvSecret = process.env.META_APP_SECRET;
+  process.env.META_APP_SECRET = 'different-global-app-secret';
+  const body = { object: 'instagram', entry: [{ id: 'tenant-ig-id' }] };
+  const rawBody = Buffer.from(JSON.stringify(body));
+  const secret = 'tenant-specific-secret';
+  const signature = `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+  BotConfig.find = () => ({
+    select: () => ({ lean: async () => [{ metaAppSecret: secret }] }),
+  });
+
+  try {
+    assert.equal(signatureMatchesSecret(signature, rawBody, secret), true);
+    assert.equal(signatureMatchesSecret(signature, rawBody, 'different-secret'), false);
+    assert.equal(
+      await verifyMetaSignature({ headers: { 'x-hub-signature-256': signature }, rawBody }, body),
+      true
+    );
+  } finally {
+    BotConfig.find = originalFind;
+    if (originalEnvSecret === undefined) delete process.env.META_APP_SECRET;
+    else process.env.META_APP_SECRET = originalEnvSecret;
+  }
+});
+
+test('Instagram private-reply endpoint uses Page ID; direct messages use IG ID', () => {
+  const credentials = { pageId: 'page-1543', instagramAccountId: 'ig-1784' };
+  assert.equal(selectInstagramButtonEndpointId({ comment_id: 'comment-id' }, credentials), 'page-1543');
+  assert.equal(selectInstagramButtonEndpointId({ id: 'customer-igsid' }, credentials), 'ig-1784');
+});
 
 test('Instagram comment handler resolves tenant config before checking the sender', async () => {
   const ownerId = 'tenant-instagram-comment-test';
@@ -87,6 +151,14 @@ test('Instagram postback dedupe uses click identity rather than original button 
     'ig:tenant-store-ve:pb:customer-igsid:AUTO_FLOW:flow-id:1712345678901'
   );
   assert.equal(
+    getMessagingEventDedupeId(
+      'ig',
+      { sender: { id: 'customer-igsid' }, postback: { mid: 'postback-mid', payload: 'AUTO_FLOW:flow-id' } },
+      'tenant-store-ve'
+    ),
+    'ig:tenant-store-ve:pb:customer-igsid:AUTO_FLOW:flow-id:postback-mid'
+  );
+  assert.equal(
     getMessagingEventDedupeId('ig', { message: { mid: 'inbound-message-mid' } }, 'tenant-store-ve'),
     'ig:tenant-store-ve:m:inbound-message-mid'
   );
@@ -96,37 +168,16 @@ test('Instagram postback dedupe uses click identity rather than original button 
   );
 });
 
-test('Instagram automation CTA uses a quick reply routed through messages webhook', () => {
+test('Instagram comment private reply keeps the documented postback button template', () => {
   assert.deepEqual(
-    buildButtonMessagePayload(
-      'Te envío la información.',
-      'HAZ CLIC WHATSAPP',
-      'AUTO_FLOW:flow-id',
-      'instagram'
-    ),
-    {
-      text: 'Te envío la información.',
-      quick_replies: [
-        {
-          content_type: 'text',
-          title: 'HAZ CLIC WHATSAPP',
-          payload: 'AUTO_FLOW:flow-id',
-        },
-      ],
-    }
-  );
-});
-
-test('Facebook automation CTA remains a postback button', () => {
-  assert.deepEqual(
-    buildButtonMessagePayload('Te envío la información.', 'VER CATÁLOGO', 'AUTO_FLOW:flow-id', 'facebook'),
+    buildButtonMessagePayload('Te envío la información.', 'HAZ CLIC WHATSAPP', 'AUTO_FLOW:flow-id'),
     {
       attachment: {
         type: 'template',
         payload: {
           template_type: 'button',
           text: 'Te envío la información.',
-          buttons: [{ type: 'postback', title: 'VER CATÁLOGO', payload: 'AUTO_FLOW:flow-id' }],
+          buttons: [{ type: 'postback', title: 'HAZ CLIC WHATSAPP', payload: 'AUTO_FLOW:flow-id' }],
         },
       },
     }

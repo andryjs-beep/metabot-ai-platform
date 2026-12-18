@@ -6,6 +6,7 @@
 
 import BotConfig from '../models/BotConfig.js';
 import { getTenantOwnerId } from '../utils/tenantContext.js';
+import { formatMetaGraphError, normalizeMetaGraphError } from '../utils/metaGraphError.js';
 
 const GRAPH_API_VERSION = 'v21.0';
 const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
@@ -28,6 +29,10 @@ const resolveMetaCredentials = async () => {
       return { pageAccessToken: '', instagramAccountId: '', pageId: '' };
     }
 
+    const availablePage = (config.metaAvailablePages || []).find((page) =>
+      (config.metaPageId && String(page.pageId) === String(config.metaPageId)) ||
+      (config.metaPageAccessToken && page.pageAccessToken === config.metaPageAccessToken)
+    );
     return {
       pageAccessToken:
         config.metaPageAccessToken || (!hasTenantContext && process.env.META_PAGE_ACCESS_TOKEN) || '',
@@ -35,7 +40,7 @@ const resolveMetaCredentials = async () => {
         config.metaInstagramAccountId ||
         (!hasTenantContext && process.env.META_INSTAGRAM_ACCOUNT_ID) ||
         '',
-      pageId: config.metaPageId || '',
+      pageId: config.metaPageId || availablePage?.pageId || '',
     };
   } catch {
     if (hasTenantContext) {
@@ -70,18 +75,23 @@ const getIgAccountId = async () => {
  */
 const graphPost = async (endpoint, body, token) => {
   const resolvedToken = await getToken(token);
-  const url = `${BASE_URL}/${endpoint}?access_token=${resolvedToken}`;
+  const query = new URLSearchParams({ access_token: resolvedToken });
+  const url = `${BASE_URL}/${endpoint}?${query.toString()}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(12_000),
   });
 
   const data = await response.json();
 
   if (!response.ok) {
-    const errMsg = data?.error?.message || `Graph API error on ${endpoint}`;
-    throw new Error(errMsg);
+    const graphError = normalizeMetaGraphError(data, response.status);
+    graphError.endpoint = endpoint.split('/').map((part) => /^\d+$/.test(part) ? '<id>' : part).join('/');
+    const err = new Error(`${formatMetaGraphError(graphError)} (endpoint=${graphError.endpoint})`);
+    err.graphError = graphError;
+    throw err;
   }
 
   return data;
@@ -98,12 +108,15 @@ const graphGet = async (endpoint, params = {}, token) => {
   }).toString();
 
   const url = `${BASE_URL}/${endpoint}?${qs}`;
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
   const data = await response.json();
 
   if (!response.ok) {
-    const errMsg = data?.error?.message || `Graph API error on ${endpoint}`;
-    throw new Error(errMsg);
+    const graphError = normalizeMetaGraphError(data, response.status);
+    graphError.endpoint = endpoint.split('/').map((part) => /^\d+$/.test(part) ? '<id>' : part).join('/');
+    const err = new Error(`${formatMetaGraphError(graphError)} (endpoint=${graphError.endpoint})`);
+    err.graphError = graphError;
+    throw err;
   }
 
   return data;
@@ -193,27 +206,12 @@ export const replyToFacebookComment = async (commentId, message) => {
  * @param {string} payload            - Postback payload returned when user clicks
  * @param {string} platform           - 'instagram' | 'facebook'
  */
-export const buildButtonMessagePayload = (text, buttonText, payload, platform = 'instagram') => {
-  // Meta truncates/rejects titles longer than 20 characters. Automation schema
-  // also enforces this, but keep the API boundary safe for legacy records.
+export const buildButtonMessagePayload = (text, buttonText, payload) => {
+  // Meta's button template is the documented interactive template for
+  // Instagram Messaging. Quick Replies are documented for recipient.id sends;
+  // they are not documented for Private Replies using recipient.comment_id.
   const buttonTitle = String(buttonText || '').trim().slice(0, 20);
   if (!buttonTitle) return { text };
-
-  if (platform === 'instagram') {
-    // Instagram quick replies emit a normal `messages` webhook with the payload
-    // in message.quick_reply. This is more reliable for comment private replies
-    // than relying on a separate messaging_postbacks subscription.
-    return {
-      text,
-      quick_replies: [
-        {
-          content_type: 'text',
-          title: buttonTitle,
-          payload,
-        },
-      ],
-    };
-  }
 
   return {
     attachment: {
@@ -233,6 +231,11 @@ export const buildButtonMessagePayload = (text, buttonText, payload, platform = 
   };
 };
 
+export const selectInstagramButtonEndpointId = (recipient, { pageId = '', instagramAccountId = '' } = {}) =>
+  recipient && typeof recipient === 'object' && recipient.comment_id
+    ? String(pageId || '')
+    : String(instagramAccountId || '');
+
 export const sendButtonDM = async (
   recipient,
   text,
@@ -242,11 +245,22 @@ export const sendButtonDM = async (
 ) => {
   const recipientObj =
     typeof recipient === 'string' ? { id: recipient } : recipient;
-  const messagePayload = buildButtonMessagePayload(text, buttonText, payload, platform);
+  const messagePayload = buildButtonMessagePayload(text, buttonText, payload);
 
   if (platform === 'instagram') {
-    const igAccountId = await getIgAccountId();
-    return graphPost(`${igAccountId}/messages`, {
+    const credentials = await resolveMetaCredentials();
+    const endpointId = selectInstagramButtonEndpointId(recipientObj, credentials);
+    if (!endpointId) {
+      throw new Error(
+        recipientObj?.comment_id
+          ? 'No hay una Fanpage conectada para enviar la respuesta privada al comentario.'
+          : 'Conecta tu Instagram profesional en Settings para continuar.'
+      );
+    }
+
+    // Meta's Instagram Private Replies API specifies /{PAGE_ID}/messages for
+    // recipient.comment_id. Regular Instagram DMs continue using /{IG_ID}/messages.
+    return graphPost(`${endpointId}/messages`, {
       recipient: recipientObj,
       message: messagePayload,
     });

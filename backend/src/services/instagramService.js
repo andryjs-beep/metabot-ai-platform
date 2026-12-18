@@ -243,7 +243,10 @@ export const handleIncomingComment = async (webhookData) => {
       reply: cleanReply,
     });
   } catch (error) {
-    console.error('❌ [IG Comment] Error handling comment:', error.message);
+    console.error(
+      `❌ [IG Comment page=${config?.metaPageId || 'unknown'} ig=${config?.metaInstagramAccountId || 'unknown'} tenant=${config?.ownerId || 'unknown'}] Error handling comment:`,
+      error.message
+    );
     await recordCommentOutcome(config, {
       platform: 'instagram',
       postId,

@@ -8,7 +8,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import morgan from 'morgan';
 import mongoose from 'mongoose';
 
@@ -26,6 +26,7 @@ import { startRemarketingScheduler } from './services/remarketingService.js';
 import Automation from './models/Automation.js';
 import BotConfig from './models/BotConfig.js';
 import { repairLegacyTenantIndexes } from './utils/legacyIndexes.js';
+import { isMetaWebhookRequest } from './utils/webhookRequest.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -62,11 +63,22 @@ const sanitizeObject = (obj) => {
   }
   return obj;
 };
-app.use((req, _res, next) => {
-  if (req.body) sanitizeObject(req.body);
-  if (req.query) sanitizeObject(req.query);
-  next();
-});
+// Log requests before rate limiting so a rejected request (including a 429)
+// remains visible in Render Runtime Logs.
+if (process.env.NODE_ENV !== 'test') {
+  app.use(
+    morgan((tokens, req, res) => {
+      const safePath = String(req.originalUrl || req.url || '').split('?')[0];
+      return [
+        tokens.method(req, res),
+        safePath,
+        tokens.status(req, res),
+        `${tokens['response-time'](req, res)} ms`,
+        `- ${tokens.res(req, res, 'content-length') || '-'}`,
+      ].join(' ');
+    })
+  );
+}
 
 // Rate limiting: protect against brute-force & DoS
 const globalApiLimiter = rateLimit({
@@ -77,7 +89,7 @@ const globalApiLimiter = rateLimit({
   // Meta webhooks must never be throttled: a 429 makes Meta retry (or disable
   // the subscription) and real comments/DMs would be lost during busy periods.
   // The endpoint is already protected by the X-Hub-Signature-256 verification.
-  skip: (req) => req.path.startsWith('/webhook'),
+  skip: isMetaWebhookRequest,
   message: { success: false, error: 'Demasiadas peticiones. Intenta de nuevo en unos minutos.' },
 });
 
@@ -115,11 +127,6 @@ app.use(
   })
 );
 
-// HTTP request logger (skip in test env)
-if (process.env.NODE_ENV !== 'test') {
-  app.use(morgan('dev'));
-}
-
 // Parse JSON bodies (capture rawBody for Meta webhook HMAC-SHA256 verification)
 app.use(
   express.json({
@@ -130,6 +137,16 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// Sanitize parsed user input. Do not mutate Meta's signed webhook payload or
+// its dotted hub.* verification query parameters.
+app.use((req, _res, next) => {
+  if (!isMetaWebhookRequest(req)) {
+    if (req.body) sanitizeObject(req.body);
+    if (req.query) sanitizeObject(req.query);
+  }
+  next();
+});
 
 // ─── Health Check ──────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {

@@ -232,7 +232,10 @@ export const handleIncomingComment = async (webhookData) => {
       reply: cleanReply,
     });
   } catch (error) {
-    console.error('❌ [FB Comment] Error handling comment:', error.message);
+    console.error(
+      `❌ [FB Comment page=${config?.metaPageId || 'unknown'} tenant=${config?.ownerId || 'unknown'}] Error handling comment:`,
+      error.message
+    );
     await recordCommentOutcome(config, {
       platform: 'facebook',
       postId,
