@@ -1198,7 +1198,7 @@ const diagnoseMetaConnection = async (req, config) => {
       errorDetails: appWebhooks.errorDetails || null,
       expectedCallbackUrl,
       objects: appWebhooks.objects,
-      pageRepair,
+      pageRepair: pageAppRepair,
     },
     tokens: tokenDiagnostics,
     lastWebhookAt: config.metaLastWebhookAt || null,
