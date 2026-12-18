@@ -1235,6 +1235,17 @@ export default function Settings() {
                   </p>
                 )}
 
+                {diagnostic.appWebhooks?.instagramRepair?.attempted && (
+                  <p className={diagnostic.appWebhooks.instagramRepair.ok
+                    ? 'p-2 rounded-lg bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-200'
+                    : 'p-2 rounded-lg bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-200'}>
+                    {diagnostic.appWebhooks.instagramRepair.ok ? '✅' : '⚠️'}{' '}
+                    Webhook app Meta (Instagram): {diagnostic.appWebhooks.instagramRepair.ok
+                      ? `campos: ${diagnostic.appWebhooks.instagramRepair.fieldsAfter.join(', ')}`
+                      : diagnostic.appWebhooks.instagramRepair.error}
+                  </p>
+                )}
+
                 {diagnostic.repaired?.map((msg, i) => (
                   <p
                     key={`rep-${i}`}

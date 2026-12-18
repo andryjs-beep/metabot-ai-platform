@@ -291,25 +291,11 @@ export const handleIncomingDM = async (webhookData) => {
       return true;
     }
 
-    // Handle button taps delivered as text/quick_reply instead of postback.
-    stage = 'reconocer clic del flujo';
-    const handledButton = await tryHandleButtonClickMessage(
-      'facebook',
-      senderId,
-      msgText,
-      webhookData.message?.quick_reply?.payload || ''
-    );
-    if (handledButton) return true;
-
-    // Fetch user profile (best-effort)
-    stage = 'obtener perfil del cliente';
-    const userInfo = await getUserInfo(senderId, 'facebook');
-    senderName = userInfo?.name || 'Facebook User';
-    const userName = senderName;
-    const userProfilePic = userInfo?.profile_pic || null;
-
-    // Find or create conversation. If a legacy single-tenant unique index
-    // rejects the insert, drop it and retry once.
+    // Find or create the conversation and persist the inbound message in one
+    // atomic operation, BEFORE the profile lookup, button flow or AI work. A
+    // slow Meta profile request or AI failure can then never hide the DM from
+    // Messages. If a legacy single-tenant unique index rejects the insert,
+    // drop it and retry once.
     stage = 'guardar mensaje entrante';
     const conversation = await retryAfterLegacyIndexRepair('FB DM', () =>
       Conversation.findOneAndUpdate(
@@ -319,30 +305,74 @@ export const handleIncomingDM = async (webhookData) => {
             ownerId,
             platform: 'facebook',
             userId: senderId,
+            userName: 'Facebook User',
           },
           $set: {
             lastActivity: new Date(),
             lastUserInteractionAt: new Date(),
             isOpen: true,
             remarketingSent: false,
-            ...(userName !== 'Facebook User' && { userName }),
-            ...(userProfilePic && { userProfilePic }),
+          },
+          $push: {
+            messages: {
+              role: 'user',
+              content: msgText,
+              mediaUrl,
+              timestamp,
+            },
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, new: true, setDefaultsOnInsert: true }
       )
     );
+    await recordDmOutcome(
+      config,
+      'facebook',
+      'stored',
+      'El DM entrante se guardó en Messages.',
+      senderId
+    );
 
-    // Append incoming message and persist it immediately so it is not lost
-    // if the AI request below fails.
-    conversation.messages.push({
-      role: 'user',
-      content: msgText,
-      mediaUrl,
-      timestamp,
-    });
-    await conversation.save();
-    await recordDmOutcome(config, 'facebook', 'stored', 'El DM entrante se guardó en Messages.', senderName || senderId);
+    // Handle button taps delivered as text/quick_reply instead of postback.
+    // The inbound tap is already stored, so even if this flow fails the
+    // message remains visible in Messages.
+    stage = 'reconocer clic del flujo';
+    const handledButton = await tryHandleButtonClickMessage(
+      'facebook',
+      senderId,
+      msgText,
+      webhookData.message?.quick_reply?.payload || ''
+    );
+    if (handledButton) return true;
+
+    // Profile lookup is cosmetic and optional; it runs after the message is
+    // already saved and is bounded by a short timeout inside getUserInfo.
+    stage = 'obtener perfil del cliente';
+    try {
+      const userInfo = await getUserInfo(senderId, 'facebook');
+      senderName =
+        userInfo?.name && userInfo.name !== 'Unknown User'
+          ? userInfo.name
+          : '';
+      if (senderName) {
+        const profileUpdates = { userName: senderName };
+        if (userInfo?.profile_pic) profileUpdates.userProfilePic = userInfo.profile_pic;
+        await Conversation.updateOne(
+          { _id: conversation._id },
+          { $set: profileUpdates }
+        ).catch(() => {});
+        conversation.userName = senderName;
+        await recordDmOutcome(
+          config,
+          'facebook',
+          'stored',
+          'El DM entrante se guardó en Messages.',
+          senderName
+        );
+      }
+    } catch {
+      // The profile is cosmetic; never block the inbox because of it.
+    }
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
       const note = !config.autoReplyDMs
@@ -371,17 +401,28 @@ export const handleIncomingDM = async (webhookData) => {
     stage = 'enviar respuesta por Facebook';
     await sendFacebookDM(senderId, replyText);
 
+    // Persist the AI reply atomically, so a concurrent inbound message cannot
+    // be overwritten by a stale save() of this conversation document.
     stage = 'guardar respuesta en Messages';
-    conversation.messages.push({
-      role: 'assistant',
-      content: replyText,
-      timestamp: new Date(),
-    });
-    conversation.lastActivity = new Date();
-    conversation.lastUserInteractionAt = new Date();
-    conversation.isOpen = true;
-    conversation.remarketingSent = false;
-    await conversation.save();
+    const now = new Date();
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      {
+        $push: {
+          messages: {
+            role: 'assistant',
+            content: replyText,
+            timestamp: now,
+          },
+        },
+        $set: {
+          lastActivity: now,
+          lastUserInteractionAt: now,
+          isOpen: true,
+          remarketingSent: false,
+        },
+      }
+    );
 
     await recordDmOutcome(config, 'facebook', 'replied', 'DM guardado y respondido por Facebook.', senderName || senderId);
     console.log(`✅ [FB DM] Replied to user ${senderId}`);

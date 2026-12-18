@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import Automation from '../src/models/Automation.js';
 import BotConfig from '../src/models/BotConfig.js';
 import Conversation from '../src/models/Conversation.js';
+import Message from '../src/models/Message.js';
 import { handleIncomingComment as handleInstagramComment, handleIncomingDM as handleInstagramDM } from '../src/services/instagramService.js';
 import { handleIncomingComment as handleFacebookComment, handleIncomingDM as handleFacebookDM } from '../src/services/facebookService.js';
 import { runWithTenant } from '../src/utils/tenantContext.js';
@@ -279,6 +280,7 @@ const testIncomingDmIsSaved = async ({ platform, handler }) => {
   };
   const savedQuery = {};
   const savedConversation = {
+    _id: `conversation-${platform}-dm-test`,
     messages: [],
     save: async () => {},
   };
@@ -288,6 +290,7 @@ const testIncomingDmIsSaved = async ({ platform, handler }) => {
     getForUser: BotConfig.getForUser,
     updateOne: BotConfig.updateOne,
     findOneAndUpdate: Conversation.findOneAndUpdate,
+    conversationUpdateOne: Conversation.updateOne,
     findAutomations: Automation.find,
   };
 
@@ -298,10 +301,14 @@ const testIncomingDmIsSaved = async ({ platform, handler }) => {
   BotConfig.updateOne = async (_filter, update) => {
     if (update.$set?.metaLastDmOutcome) lastDmOutcome = update.$set.metaLastDmOutcome;
   };
-  Conversation.findOneAndUpdate = async (filter) => {
+  Conversation.findOneAndUpdate = async (filter, update) => {
     Object.assign(savedQuery, filter);
+    if (update?.$push?.messages) {
+      savedConversation.messages.push(update.$push.messages);
+    }
     return savedConversation;
   };
+  Conversation.updateOne = async () => ({ acknowledged: true });
   Automation.find = async () => [];
 
   try {
@@ -317,6 +324,7 @@ const testIncomingDmIsSaved = async ({ platform, handler }) => {
     BotConfig.getForUser = originals.getForUser;
     BotConfig.updateOne = originals.updateOne;
     Conversation.findOneAndUpdate = originals.findOneAndUpdate;
+    Conversation.updateOne = originals.conversationUpdateOne;
     Automation.find = originals.findAutomations;
   }
 
@@ -335,4 +343,51 @@ test('Instagram inbound DM is stored in the matching tenant conversation', async
 
 test('Facebook inbound DM is stored in the matching tenant conversation', async () => {
   await testIncomingDmIsSaved({ platform: 'facebook', handler: handleFacebookDM });
+});
+
+test('Instagram DM is stored even when legacy META_INSTAGRAM_ACCOUNT_ID matches the sender', async () => {
+  const previous = process.env.META_INSTAGRAM_ACCOUNT_ID;
+  process.env.META_INSTAGRAM_ACCOUNT_ID = 'customer-igsid';
+  try {
+    await testIncomingDmIsSaved({ platform: 'instagram', handler: handleInstagramDM });
+  } finally {
+    if (previous === undefined) delete process.env.META_INSTAGRAM_ACCOUNT_ID;
+    else process.env.META_INSTAGRAM_ACCOUNT_ID = previous;
+  }
+});
+
+test('Instagram comment is processed even when legacy META_INSTAGRAM_ACCOUNT_ID matches the sender', async () => {
+  const previous = process.env.META_INSTAGRAM_ACCOUNT_ID;
+  process.env.META_INSTAGRAM_ACCOUNT_ID = 'legacy-own-ig';
+  const ownerId = 'tenant-instagram-comment-env-test';
+  const config = {
+    _id: 'config-comment-env-test',
+    ownerId,
+    metaPageId: 'own-page',
+    metaInstagramAccountId: 'own-ig',
+    autoReplyComments: false,
+  };
+  const originalFindOneAndUpdate = Message.findOneAndUpdate;
+  let messageUpsertCalled = false;
+  try {
+    await withTenantConfig(ownerId, config, async () => {
+      Message.findOneAndUpdate = async () => {
+        messageUpsertCalled = true;
+        return { _id: 'msg-env-test', replyStatus: 'sent' };
+      };
+      await handleInstagramComment({
+        value: {
+          id: 'comment-env-test',
+          text: 'precio',
+          from: { id: 'legacy-own-ig', username: 'customer' },
+          media: { id: 'post-env-test' },
+        },
+      });
+    });
+  } finally {
+    Message.findOneAndUpdate = originalFindOneAndUpdate;
+    if (previous === undefined) delete process.env.META_INSTAGRAM_ACCOUNT_ID;
+    else process.env.META_INSTAGRAM_ACCOUNT_ID = previous;
+  }
+  assert.equal(messageUpsertCalled, true);
 });

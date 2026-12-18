@@ -439,6 +439,35 @@ const fieldsForConfiguredApp = (snapshot, appId) => {
 };
 
 /**
+ * Subscribe a Page/IG account to an explicit list of webhook fields.
+ * Returns the Meta error instead of throwing so callers can retry with the
+ * essential fields (messages/comments) when an optional one is rejected.
+ */
+const postSubscribedFields = async (objectId, accessToken, fields) => {
+  try {
+    const url = `${GRAPH_BASE_URL}/${encodeURIComponent(objectId)}/subscribed_apps`;
+    const res = await metaFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscribed_fields: fields,
+        access_token: accessToken,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) return { ok: true, error: '', errorDetails: null };
+    const errorDetails = normalizeMetaGraphError(data, res.status);
+    return {
+      ok: false,
+      error: formatMetaGraphError(errorDetails),
+      errorDetails,
+    };
+  } catch (err) {
+    return { ok: false, error: err.message, errorDetails: null };
+  }
+};
+
+/**
  * Reads which apps are subscribed to a Page/IG and which webhook fields each
  * one has. Used to detect a connection that exists on paper but is not
  * actually receiving messages/comments from Meta.
@@ -546,29 +575,33 @@ const subscribePageBestEffort = async (
   } else if (requiredPageFields.every((field) => result.pageFieldsBefore.includes(field))) {
     result.pageOk = true;
   } else {
-    try {
-      const url = `${GRAPH_BASE_URL}/${encodeURIComponent(pageId)}/subscribed_apps`;
-      const res = await metaFetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subscribed_fields: pageFieldsToKeep,
-          access_token: pageAccessToken,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
+    const pageAll = await postSubscribedFields(pageId, pageAccessToken, pageFieldsToKeep);
+    if (pageAll.ok) {
+      result.pageOk = true;
+      console.log(`📡 [Meta Subscribe Page ${pageId}] ${pageFieldsToKeep.join(', ')}`);
+    } else if (pageFieldsToKeep.includes('messaging_postbacks')) {
+      // Meta may reject the optional messaging_postbacks field. Retry with the
+      // essential fields so DMs/comments remain subscribed instead of leaving
+      // the Page with no webhook at all.
+      const pageBase = await postSubscribedFields(
+        pageId,
+        pageAccessToken,
+        pageFieldsToKeep.filter((field) => field !== 'messaging_postbacks')
+      );
+      if (pageBase.ok) {
         result.pageOk = true;
-        console.log(`📡 [Meta Subscribe Page ${pageId}]`, data);
+        console.warn(
+          `⚠️ [Meta Subscribe Page ${pageId}] Sin messaging_postbacks (${pageAll.error}); messages y feed sí quedaron activos.`
+        );
       } else {
-        const details = normalizeMetaGraphError(data, res.status);
-        result.pageError = formatMetaGraphError(details);
-        result.pageErrorDetails = details;
+        result.pageError = pageBase.error || pageAll.error;
+        result.pageErrorDetails = pageBase.errorDetails || pageAll.errorDetails || null;
         console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, result.pageError);
       }
-    } catch (err) {
-      result.pageError = err.message;
-      console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, err.message);
+    } else {
+      result.pageError = pageAll.error;
+      result.pageErrorDetails = pageAll.errorDetails || null;
+      console.warn(`⚠️ [Meta Subscribe Page ${pageId}]`, result.pageError);
     }
   }
 
@@ -597,29 +630,34 @@ const subscribePageBestEffort = async (
     } else if (requiredIgFields.every((field) => result.igFieldsBefore.includes(field))) {
       result.igOk = true;
     } else {
-      try {
-        const igUrl = `${GRAPH_BASE_URL}/${encodeURIComponent(igAccountId)}/subscribed_apps`;
-        const igRes = await metaFetch(igUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            subscribed_fields: igFieldsToKeep,
-            access_token: pageAccessToken,
-          }),
-        });
-        const igData = await igRes.json();
-        if (igRes.ok) {
+      const igAll = await postSubscribedFields(igAccountId, pageAccessToken, igFieldsToKeep);
+      if (igAll.ok) {
+        result.igOk = true;
+        console.log(
+          `📡 [Meta Subscribe IG ${igAccountId}] ${igFieldsToKeep.join(', ')}`
+        );
+      } else if (igFieldsToKeep.includes('messaging_postbacks')) {
+        // Keep comments/messages subscribed even if Meta rejects the optional
+        // messaging_postbacks field for this IG account.
+        const igBase = await postSubscribedFields(
+          igAccountId,
+          pageAccessToken,
+          igFieldsToKeep.filter((field) => field !== 'messaging_postbacks')
+        );
+        if (igBase.ok) {
           result.igOk = true;
-          console.log(`📡 [Meta Subscribe IG ${igAccountId}]`, igData);
+          console.warn(
+            `⚠️ [Meta Subscribe IG ${igAccountId}] Sin messaging_postbacks (${igAll.error}); comments y messages sí quedaron activos.`
+          );
         } else {
-          const details = normalizeMetaGraphError(igData, igRes.status);
-          result.igError = formatMetaGraphError(details);
-          result.igErrorDetails = details;
+          result.igError = igBase.error || igAll.error;
+          result.igErrorDetails = igBase.errorDetails || igAll.errorDetails || null;
           console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, result.igError);
         }
-      } catch (err) {
-        result.igError = err.message;
-        console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, err.message);
+      } else {
+        result.igError = igAll.error;
+        result.igErrorDetails = igAll.errorDetails || null;
+        console.warn(`⚠️ [Meta Subscribe IG ${igAccountId}]`, result.igError);
       }
     }
 
@@ -832,7 +870,15 @@ const inspectTenantMetaTokens = async (config, appId, appSecret) => {
   };
 };
 
-const configurePageAppWebhook = async ({ appId, appSecret, callbackUrl, verifyToken, existing }) => {
+const configureObjectAppWebhook = async ({
+  object,
+  requiredFields,
+  appId,
+  appSecret,
+  callbackUrl,
+  verifyToken,
+  existing,
+}) => {
   if (!appId || !appSecret || !callbackUrl) {
     return { attempted: false, ok: false, error: 'Faltan App ID, App Secret o URL de callback.' };
   }
@@ -840,18 +886,22 @@ const configurePageAppWebhook = async ({ appId, appSecret, callbackUrl, verifyTo
     return { attempted: false, ok: false, error: 'Falta META_VERIFY_TOKEN o el Verify Token guardado en esta cuenta.' };
   }
 
-  const requiredFields = ['messages', 'messaging_postbacks', 'feed'];
   const beforeFields = existing?.fields || [];
   const missing = requiredFields.filter((field) => !beforeFields.includes(field));
-  if (!missing.length && existing?.active !== false) {
+  const normalizeUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+  const callbackMismatch = Boolean(
+    existing?.callbackUrl &&
+      normalizeUrl(existing.callbackUrl) !== normalizeUrl(callbackUrl)
+  );
+  if (!missing.length && existing?.active !== false && !callbackMismatch) {
     return { attempted: false, ok: true, fieldsBefore: beforeFields, fieldsAfter: beforeFields };
   }
 
   const fields = [...new Set([...beforeFields, ...requiredFields])];
   const params = new URLSearchParams({
-    object: 'page',
+    object,
     callback_url: callbackUrl,
-    verify_token: verifyToken || process.env.META_VERIFY_TOKEN || '',
+    verify_token: verifyToken,
     fields: fields.join(','),
     include_values: 'true',
     access_token: `${appId}|${appSecret}`,
@@ -1090,12 +1140,23 @@ const diagnoseMetaConnection = async (req, config) => {
   const expectedCallbackUrl = `${getBackendBaseUrl(req)}/api/webhook`;
   const normalizeUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
   const verifyToken = config.metaVerifyToken || process.env.META_VERIFY_TOKEN || '';
-  const pageAppRepair = await configurePageAppWebhook({
+  const pageAppRepair = await configureObjectAppWebhook({
+    object: 'page',
+    requiredFields: ['messages', 'messaging_postbacks', 'feed'],
     appId,
     appSecret,
     callbackUrl: expectedCallbackUrl,
     verifyToken,
     existing: appWebhooks.objects?.page,
+  });
+  const instagramAppRepair = await configureObjectAppWebhook({
+    object: 'instagram',
+    requiredFields: ['comments', 'messages', 'messaging_postbacks'],
+    appId,
+    appSecret,
+    callbackUrl: expectedCallbackUrl,
+    verifyToken,
+    existing: appWebhooks.objects?.instagram,
   });
 
   if (pageAppRepair.attempted) {
@@ -1103,6 +1164,13 @@ const diagnoseMetaConnection = async (req, config) => {
       repaired.push('Se reparó el webhook a nivel de app Meta para el objeto "page" conservando los campos existentes.');
     } else {
       warnings.push(`No se pudo reparar el webhook de app para "page": ${pageAppRepair.error}`);
+    }
+  }
+  if (instagramAppRepair.attempted) {
+    if (instagramAppRepair.ok) {
+      repaired.push('Se reparó el webhook a nivel de app Meta para el objeto "instagram" (incluye messaging_postbacks).');
+    } else {
+      warnings.push(`No se pudo reparar el webhook de app para "instagram": ${instagramAppRepair.error}`);
     }
   }
 
@@ -1201,6 +1269,7 @@ const diagnoseMetaConnection = async (req, config) => {
       expectedCallbackUrl,
       objects: appWebhooks.objects,
       pageRepair: pageAppRepair,
+      instagramRepair: instagramAppRepair,
     },
     tokens: tokenDiagnostics,
     lastWebhookAt: config.metaLastWebhookAt || null,

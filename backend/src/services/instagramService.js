@@ -45,6 +45,23 @@ const hasCatalogIntent = (text) => {
 };
 
 /**
+ * True only when the sender is the Instagram account (or Page) of the active
+ * tenant. The old single-tenant META_INSTAGRAM_ACCOUNT_ID environment variable
+ * is intentionally NOT used here: it can still hold the ID of a different
+ * Instagram account, and comparing against it silently drops real DMs/comments
+ * from that account in a multi-tenant installation.
+ */
+const isOwnInstagramAccount = (id, config) => {
+  if (!id) return false;
+  const value = String(id);
+  return Boolean(
+    (config?.metaInstagramAccountId &&
+      value === String(config.metaInstagramAccountId)) ||
+      (config?.metaPageId && value === String(config.metaPageId))
+  );
+};
+
+/**
  * Build a human-readable catalog summary from active products.
  * @returns {Promise<string>}
  */
@@ -100,11 +117,7 @@ export const handleIncomingComment = async (webhookData) => {
     const ownerId = getTenantOwnerId();
     if (!ownerId) throw new Error('Instagram comment webhook has no tenant context.');
     config = await BotConfig.getForUser(ownerId);
-    if (
-      userId === config.metaInstagramAccountId ||
-      userId === config.metaPageId ||
-      userId === process.env.META_INSTAGRAM_ACCOUNT_ID
-    ) {
+    if (isOwnInstagramAccount(userId, config)) {
       return;
     }
 
@@ -294,36 +307,19 @@ export const handleIncomingDM = async (webhookData) => {
     if (!config || String(config.ownerId) !== String(ownerId)) {
       throw new Error('No se encontró el BotConfig del tenant que recibió el DM.');
     }
-    // Don't reply to our own outgoing messages (prevents infinite echo loops).
-    if (
-      senderId === config.metaInstagramAccountId ||
-      senderId === config.metaPageId ||
-      senderId === process.env.META_INSTAGRAM_ACCOUNT_ID
-    ) {
+    // Only the active tenant's own account is an echo. Never compare against
+    // the legacy META_INSTAGRAM_ACCOUNT_ID environment variable here: in a
+    // multi-tenant install it may still hold a different account's ID and
+    // would silently discard real DMs from that account.
+    if (isOwnInstagramAccount(senderId, config)) {
       return true;
     }
 
-    // Handle button taps that Instagram delivers as text/quick_reply instead of postback.
-    stage = 'reconocer clic del flujo';
-    const handledButton = await tryHandleButtonClickMessage(
-      'instagram',
-      senderId,
-      msgText,
-      webhookData.message?.quick_reply?.payload || ''
-    );
-    if (handledButton) return true;
-
-    // Try to fetch user info (non-critical)
-    stage = 'obtener perfil del cliente';
-    const userInfo = await getUserInfo(senderId, 'instagram');
-    senderName = userInfo?.username
-      ? `@${userInfo.username}`
-      : userInfo?.name || 'Instagram User';
-    const userName = senderName;
-    const userProfilePic = userInfo?.profile_pic || null;
-
-    // Find or create a conversation thread for this user. If a legacy
-    // single-tenant unique index rejects the insert, drop it and retry once.
+    // Find or create the conversation and persist the inbound message in one
+    // atomic operation, BEFORE the profile lookup, button flow or AI work. A
+    // slow Meta profile request or AI failure can then never hide the DM from
+    // Messages. If a legacy single-tenant unique index rejects the insert,
+    // drop it and retry once.
     stage = 'guardar mensaje entrante';
     const conversation = await retryAfterLegacyIndexRepair('IG DM', () =>
       Conversation.findOneAndUpdate(
@@ -333,30 +329,75 @@ export const handleIncomingDM = async (webhookData) => {
             ownerId,
             platform: 'instagram',
             userId: senderId,
+            userName: 'Instagram User',
           },
           $set: {
             lastActivity: new Date(),
             lastUserInteractionAt: new Date(),
             isOpen: true,
             remarketingSent: false,
-            ...(userName !== 'Instagram User' && { userName }),
-            ...(userProfilePic && { userProfilePic }),
+          },
+          $push: {
+            messages: {
+              role: 'user',
+              content: msgText,
+              mediaUrl,
+              timestamp,
+            },
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, new: true, setDefaultsOnInsert: true }
       )
     );
+    await recordDmOutcome(
+      config,
+      'instagram',
+      'stored',
+      'El DM entrante se guardó en Messages.',
+      senderId
+    );
 
-    // Append the incoming user message to the history and persist it right
-    // away so it is not lost if the AI request below fails.
-    conversation.messages.push({
-      role: 'user',
-      content: msgText,
-      mediaUrl,
-      timestamp,
-    });
-    await conversation.save();
-    await recordDmOutcome(config, 'instagram', 'stored', 'El DM entrante se guardó en Messages.', senderName || senderId);
+    // Handle button taps that Instagram delivers as text/quick_reply instead
+    // of postback. The inbound tap is already stored, so even if this flow
+    // fails the message remains visible in Messages.
+    stage = 'reconocer clic del flujo';
+    const handledButton = await tryHandleButtonClickMessage(
+      'instagram',
+      senderId,
+      msgText,
+      webhookData.message?.quick_reply?.payload || ''
+    );
+    if (handledButton) return true;
+
+    // Profile lookup is cosmetic and optional; it runs after the message is
+    // already saved and is bounded by a short timeout inside getUserInfo.
+    stage = 'obtener perfil del cliente';
+    try {
+      const userInfo = await getUserInfo(senderId, 'instagram');
+      senderName = userInfo?.username
+        ? `@${userInfo.username}`
+        : userInfo?.name && userInfo.name !== 'Unknown User'
+          ? userInfo.name
+          : '';
+      if (senderName) {
+        const profileUpdates = { userName: senderName };
+        if (userInfo?.profile_pic) profileUpdates.userProfilePic = userInfo.profile_pic;
+        await Conversation.updateOne(
+          { _id: conversation._id },
+          { $set: profileUpdates }
+        ).catch(() => {});
+        conversation.userName = senderName;
+        await recordDmOutcome(
+          config,
+          'instagram',
+          'stored',
+          'El DM entrante se guardó en Messages.',
+          senderName
+        );
+      }
+    } catch {
+      // The profile is cosmetic; never block the inbox because of it.
+    }
 
     if (!config.autoReplyDMs || conversation.aiPaused) {
       const note = !config.autoReplyDMs
@@ -387,18 +428,28 @@ export const handleIncomingDM = async (webhookData) => {
     stage = 'enviar respuesta por Instagram';
     await sendInstagramDM(senderId, replyText);
 
-    // Persist AI reply in conversation history
+    // Persist AI reply in conversation history atomically, so a concurrent
+    // inbound message cannot be overwritten by a stale save() of this doc.
     stage = 'guardar respuesta en Messages';
-    conversation.messages.push({
-      role: 'assistant',
-      content: replyText,
-      timestamp: new Date(),
-    });
-    conversation.lastActivity = new Date();
-    conversation.lastUserInteractionAt = new Date();
-    conversation.isOpen = true;
-    conversation.remarketingSent = false;
-    await conversation.save();
+    const now = new Date();
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      {
+        $push: {
+          messages: {
+            role: 'assistant',
+            content: replyText,
+            timestamp: now,
+          },
+        },
+        $set: {
+          lastActivity: now,
+          lastUserInteractionAt: now,
+          isOpen: true,
+          remarketingSent: false,
+        },
+      }
+    );
 
     await recordDmOutcome(config, 'instagram', 'replied', 'DM guardado y respondido por Instagram.', senderName || senderId);
     console.log(`✅ [IG DM] Replied to user ${senderId}`);

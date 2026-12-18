@@ -10,6 +10,8 @@ import { formatMetaGraphError, normalizeMetaGraphError } from '../utils/metaGrap
 
 const GRAPH_API_VERSION = 'v21.0';
 const BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
+// Profile lookups are cosmetic; keep them short so they never delay replies.
+const PROFILE_TIMEOUT_MS = 5_000;
 
 /**
  * Resolves Meta credentials from DB (connected via OAuth/Settings) first.
@@ -100,7 +102,12 @@ const graphPost = async (endpoint, body, token) => {
 /**
  * Generic GET helper for Graph API calls.
  */
-const graphGet = async (endpoint, params = {}, token) => {
+const graphGet = async (
+  endpoint,
+  params = {},
+  token,
+  timeoutMs = 12_000
+) => {
   const resolvedToken = await getToken(token);
   const qs = new URLSearchParams({
     access_token: resolvedToken,
@@ -108,7 +115,9 @@ const graphGet = async (endpoint, params = {}, token) => {
   }).toString();
 
   const url = `${BASE_URL}/${endpoint}?${qs}`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   const data = await response.json();
 
   if (!response.ok) {
@@ -336,10 +345,20 @@ export const getUserInfo = async (userId, platform = 'facebook') => {
   try {
     if (platform === 'instagram') {
       // Instagram Basic Display / Messaging API — limited fields
-      return await graphGet(userId, { fields: 'name,profile_pic' });
+      return await graphGet(
+        userId,
+        { fields: 'name,profile_pic' },
+        null,
+        PROFILE_TIMEOUT_MS
+      );
     } else {
       // Facebook — richer profile
-      return await graphGet(userId, { fields: 'name,profile_pic,first_name,last_name' });
+      return await graphGet(
+        userId,
+        { fields: 'name,profile_pic,first_name,last_name' },
+        null,
+        PROFILE_TIMEOUT_MS
+      );
     }
   } catch {
     // Non-critical — return a placeholder if the lookup fails
