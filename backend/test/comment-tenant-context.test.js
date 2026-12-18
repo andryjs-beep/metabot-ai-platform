@@ -13,6 +13,7 @@ import {
   processMessagingEvent,
 } from '../src/routes/webhooks.js';
 import { tryHandleButtonClickMessage } from '../src/services/automationService.js';
+import { buildButtonMessagePayload } from '../src/services/metaApi.js';
 
 const withTenantConfig = async (ownerId, config, run) => {
   const original = BotConfig.getForUser;
@@ -92,6 +93,43 @@ test('Instagram postback dedupe uses click identity rather than original button 
   assert.notEqual(
     getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-textile'),
     getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-store-ve')
+  );
+});
+
+test('Instagram automation CTA uses a quick reply routed through messages webhook', () => {
+  assert.deepEqual(
+    buildButtonMessagePayload(
+      'Te envío la información.',
+      'HAZ CLIC WHATSAPP',
+      'AUTO_FLOW:flow-id',
+      'instagram'
+    ),
+    {
+      text: 'Te envío la información.',
+      quick_replies: [
+        {
+          content_type: 'text',
+          title: 'HAZ CLIC WHATSAPP',
+          payload: 'AUTO_FLOW:flow-id',
+        },
+      ],
+    }
+  );
+});
+
+test('Facebook automation CTA remains a postback button', () => {
+  assert.deepEqual(
+    buildButtonMessagePayload('Te envío la información.', 'VER CATÁLOGO', 'AUTO_FLOW:flow-id', 'facebook'),
+    {
+      attachment: {
+        type: 'template',
+        payload: {
+          template_type: 'button',
+          text: 'Te envío la información.',
+          buttons: [{ type: 'postback', title: 'VER CATÁLOGO', payload: 'AUTO_FLOW:flow-id' }],
+        },
+      },
+    }
   );
 });
 

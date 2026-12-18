@@ -193,6 +193,46 @@ export const replyToFacebookComment = async (commentId, message) => {
  * @param {string} payload            - Postback payload returned when user clicks
  * @param {string} platform           - 'instagram' | 'facebook'
  */
+export const buildButtonMessagePayload = (text, buttonText, payload, platform = 'instagram') => {
+  // Meta truncates/rejects titles longer than 20 characters. Automation schema
+  // also enforces this, but keep the API boundary safe for legacy records.
+  const buttonTitle = String(buttonText || '').trim().slice(0, 20);
+  if (!buttonTitle) return { text };
+
+  if (platform === 'instagram') {
+    // Instagram quick replies emit a normal `messages` webhook with the payload
+    // in message.quick_reply. This is more reliable for comment private replies
+    // than relying on a separate messaging_postbacks subscription.
+    return {
+      text,
+      quick_replies: [
+        {
+          content_type: 'text',
+          title: buttonTitle,
+          payload,
+        },
+      ],
+    };
+  }
+
+  return {
+    attachment: {
+      type: 'template',
+      payload: {
+        template_type: 'button',
+        text,
+        buttons: [
+          {
+            type: 'postback',
+            title: buttonTitle,
+            payload,
+          },
+        ],
+      },
+    },
+  };
+};
+
 export const sendButtonDM = async (
   recipient,
   text,
@@ -202,29 +242,7 @@ export const sendButtonDM = async (
 ) => {
   const recipientObj =
     typeof recipient === 'string' ? { id: recipient } : recipient;
-
-  // Meta rejects button titles longer than 20 characters (error #100), so the
-  // title is always hard-truncated. The full label is kept in the message text.
-  const buttonTitle = String(buttonText || '').trim().slice(0, 20);
-
-  const messagePayload = buttonTitle
-    ? {
-        attachment: {
-          type: 'template',
-          payload: {
-            template_type: 'button',
-            text,
-            buttons: [
-              {
-                type: 'postback',
-                title: buttonTitle,
-                payload,
-              },
-            ],
-          },
-        },
-      }
-    : { text };
+  const messagePayload = buildButtonMessagePayload(text, buttonText, payload, platform);
 
   if (platform === 'instagram') {
     const igAccountId = await getIgAccountId();
