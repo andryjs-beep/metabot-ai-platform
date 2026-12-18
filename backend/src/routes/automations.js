@@ -191,8 +191,18 @@ router.get('/', async (req, res, next) => {
     const filter = { ownerId: req.user.id };
     if (req.query.platform) filter.platform = req.query.platform;
 
-    const automations = await Automation.find(filter).sort({ updatedAt: -1 }).lean();
-    res.json({ success: true, data: automations });
+    const [automations, config] = await Promise.all([
+      Automation.find(filter).sort({ updatedAt: -1 }).lean(),
+      BotConfig.getForUser(req.user.id),
+    ]);
+    res.json({
+      success: true,
+      data: automations,
+      defaultFlows: {
+        instagram: config.defaultInstagramAutomationId || '',
+        facebook: config.defaultFacebookAutomationId || '',
+      },
+    });
   } catch (error) {
     next(error);
   }
@@ -210,7 +220,8 @@ router.get('/ads', async (req, res) => {
     if (!token) {
       return res.status(400).json({
         success: false,
-        error: 'Reconecta tu cuenta de Meta en Settings una vez para guardar el token de usuario con permiso ads_read.',
+        reconnectRequired: true,
+        error: 'Reconecta tu cuenta de Meta en Settings para guardar el token de usuario con permiso ads_read.',
       });
     }
 
@@ -285,9 +296,13 @@ router.get('/ads', async (req, res) => {
 
     if (!accounts.ok || accountsData?.error) {
       const msg = accountsData?.error?.message || 'No se pudieron leer las cuentas publicitarias.';
+      console.warn(
+        `[Ads] /me/adaccounts failed tenant=${ownerId || '-'} code=${accountsData?.error?.code || '-'}: ${msg}`
+      );
       return res.status(400).json({
         success: false,
-        error: `${msg} (Asegúrate de reconectar Meta en Settings para otorgar el permiso ads_read).`,
+        reconnectRequired: true,
+        error: `${msg} (Reconecta Meta en Settings con TODAS las páginas y permisos de anuncios marcados para renovar el token y otorgar ads_read).`,
       });
     }
 
@@ -297,9 +312,11 @@ router.get('/ads', async (req, res) => {
     let totalAdsSeen = 0;
     let adsWithoutOwnerData = 0;
     let adsFromOtherPageOrIg = 0;
+    let reconnectRequired = false;
     const fieldsUsed = new Set();
 
     if (adAccounts.length === 0) {
+      reconnectRequired = true;
       warnings.push(
         'El token de Meta no tiene acceso a ninguna cuenta publicitaria. Reconecta Meta otorgando acceso a anuncios.'
       );
@@ -308,6 +325,9 @@ router.get('/ads', async (req, res) => {
     for (const acc of adAccounts.slice(0, 25)) {
       const { ads, error, fields } = await fetchActiveAdsForAccount(acc.id, token);
       if (error) {
+        if (/access token|session|password|expired|invalid|OAuth/i.test(error)) {
+          reconnectRequired = true;
+        }
         console.warn(`[Ads] No se pudieron leer anuncios de ${acc.id}: ${error}`);
         warnings.push(`Cuenta publicitaria ${acc.name || acc.id}: ${error}`);
         continue;
@@ -413,7 +433,7 @@ router.get('/ads', async (req, res) => {
       );
     }
 
-    res.json({ success: true, data: activeAds, warnings });
+    res.json({ success: true, data: activeAds, warnings, reconnectRequired });
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -538,6 +558,70 @@ router.post(
       }
 
       res.json({ success: true, count: results.length, data: results });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── PUT /default-flow — Choose the account-wide fallback flow ────────────────
+// Applied to comments on ads, dark posts and publications without their own
+// Automation. Must be declared before PUT /:id so Express does not treat
+// "default-flow" as an automation id.
+router.put(
+  '/default-flow',
+  [
+    body('platform')
+      .isIn(['instagram', 'facebook'])
+      .withMessage('platform must be instagram or facebook'),
+    body('automationId').optional({ nullable: true }).isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const platform = req.body.platform;
+      const automationId = String(req.body.automationId || '').trim();
+      const field =
+        platform === 'instagram'
+          ? 'defaultInstagramAutomationId'
+          : 'defaultFacebookAutomationId';
+
+      if (automationId) {
+        if (!/^[a-f0-9]{24}$/i.test(automationId)) {
+          return res.status(422).json({
+            success: false,
+            error: 'El ID del flujo predeterminado no es válido.',
+          });
+        }
+        const automation = await Automation.findOne({
+          _id: automationId,
+          ownerId: req.user.id,
+          platform,
+        }).lean();
+        if (!automation) {
+          return res.status(404).json({
+            success: false,
+            error: 'El flujo seleccionado no existe para esta cuenta y plataforma.',
+          });
+        }
+      }
+
+      await BotConfig.getForUser(req.user.id);
+      await BotConfig.updateOne(
+        { ownerId: req.user.id },
+        { $set: { [field]: automationId } }
+      );
+
+      res.json({
+        success: true,
+        data: {
+          platform,
+          automationId,
+          message: automationId
+            ? 'Flujo predeterminado guardado.'
+            : 'Flujo predeterminado eliminado; se usará automáticamente el único flujo activo si existe.',
+        },
+      });
     } catch (error) {
       next(error);
     }

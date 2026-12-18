@@ -14,7 +14,7 @@ import { recordDmOutcome } from '../utils/dmDiagnostics.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
 import {
-  findAutomationForPost,
+  findAutomationForComment,
   matchesAutomationTrigger,
   executeCommentAutomation,
   tryHandleButtonClickMessage,
@@ -124,13 +124,27 @@ export const handleIncomingComment = async (webhookData) => {
 
     if (savedMsg.replyStatus !== 'pending') return;
 
-    // Look up the post's flow WITHOUT the keyword filter first. An active flow
-    // for this post owns the comment, so the generic AI auto-reply can never
-    // hijack it (for example when keywords have typos like "Preciioooo").
-    const postAutomation = await findAutomationForPost('facebook', postId);
+    // Resolve the flow that owns this comment: exact post flow first, then the
+    // account-wide default flow (or the only active flow) so ads, dark posts
+    // and newly published posts without their own flow keep working.
+    const {
+      automation: postAutomation,
+      source: flowSource,
+      activeFlowCount,
+    } = await findAutomationForComment('facebook', postId, config);
+    const isDefaultFlow = flowSource === 'default' || flowSource === 'single';
+    const flowSourceLabel =
+      flowSource === 'default'
+        ? 'el flujo predeterminado de la cuenta'
+        : 'el único flujo activo de la cuenta';
 
     if (postAutomation && postAutomation.isActive !== false) {
-      if (!matchesAutomationTrigger(postAutomation, text)) {
+      const triggerMatched = matchesAutomationTrigger(postAutomation, text);
+
+      // A post-specific flow owns its comments even when the keyword does not
+      // match. A default fallback flow does not own unrelated posts, so a
+      // keyword miss lets the general AI setting answer below.
+      if (!triggerMatched && !isDefaultFlow) {
         const keywords = (postAutomation.keywords || [])
           .map((k) => String(k).trim())
           .filter(Boolean);
@@ -148,55 +162,77 @@ export const handleIncomingComment = async (webhookData) => {
         return;
       }
 
-      let aiFallback = null;
-      const hasFixedReplies = (postAutomation.commentReplies || []).some(
-        (r) => r && String(r).trim()
-      );
-      if (!hasFixedReplies && postAutomation.useAI) {
-        const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
-        aiFallback = sanitizePublicReply(reply);
-      }
+      if (triggerMatched) {
+        let aiFallback = null;
+        const hasFixedReplies = (postAutomation.commentReplies || []).some(
+          (r) => r && String(r).trim()
+        );
+        if (!hasFixedReplies && postAutomation.useAI) {
+          const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
+          aiFallback = sanitizePublicReply(reply);
+        }
 
-      const { commentReplyText } = await executeCommentAutomation({
-        automation: postAutomation,
-        commentId,
-        userId,
-        userName,
-        platform: 'facebook',
-        aiReplyFallback: aiFallback,
-      });
-
-      if (commentReplyText) {
-        await Message.findByIdAndUpdate(savedMsg._id, {
-          aiReply: commentReplyText,
-          replyStatus: 'sent',
-          sentAt: new Date(),
+        const { commentReplyText } = await executeCommentAutomation({
+          automation: postAutomation,
+          commentId,
+          userId,
+          userName,
+          platform: 'facebook',
+          aiReplyFallback: aiFallback,
         });
-      }
 
-      const route = aiFallback ? 'flow-ai' : commentReplyText ? 'flow-fixed' : 'flow-no-public';
-      const note = aiFallback
-        ? 'Flujo de la publicación ejecutado: no tenía respuestas fijas guardadas, así que la IA respondió el comentario como respaldo.'
-        : commentReplyText
-          ? 'Flujo de la publicación ejecutado: se respondió con una de las respuestas fijas configuradas.'
-          : 'Flujo de la publicación ejecutado sin respuesta pública (no hay respuestas fijas y la IA de la publicación está desactivada).';
-      console.log(`✅ [FB Automation] ${note} post=${postId}`);
-      await recordCommentOutcome(config, {
-        platform: 'facebook',
-        postId,
-        route,
-        note,
-        comment: text,
-        reply: commentReplyText || '',
-      });
-      return;
+        if (commentReplyText) {
+          await Message.findByIdAndUpdate(savedMsg._id, {
+            aiReply: commentReplyText,
+            replyStatus: 'sent',
+            sentAt: new Date(),
+          });
+        }
+
+        const routeBase = aiFallback ? 'ai' : commentReplyText ? 'fixed' : 'no-public';
+        const route = isDefaultFlow ? `flow-default-${routeBase}` : `flow-${routeBase}`;
+        const sourcePrefix = isDefaultFlow
+          ? `Se usó ${flowSourceLabel} porque esta publicación no tiene un flujo propio. `
+          : '';
+        const outcomeText = aiFallback
+          ? 'La IA de la publicación respondió el comentario como respaldo porque el flujo no tiene respuestas fijas.'
+          : commentReplyText
+            ? 'Se respondió con una de las respuestas fijas configuradas.'
+            : 'No hay respuestas fijas y la IA de la publicación está desactivada.';
+        const note = `${sourcePrefix}Flujo ejecutado: ${outcomeText}`;
+        console.log(`✅ [FB Automation] ${note} post=${postId}`);
+        await recordCommentOutcome(config, {
+          platform: 'facebook',
+          postId,
+          route,
+          note,
+          comment: text,
+          reply: commentReplyText || '',
+        });
+        return;
+      }
     }
 
-    // Only posts WITHOUT an active flow fall through to the general AI reply.
+    // Only posts WITHOUT an active flow (or a default flow whose keyword did
+    // not match) fall through to the general AI reply.
+    const pausedExactFlow =
+      flowSource === 'post' && postAutomation && postAutomation.isActive === false;
+    const defaultKeywordMiss = isDefaultFlow && postAutomation;
+    const unavailableDefault = flowSource === 'default-unavailable';
+
     if (!config.autoReplyComments) {
-      const note = postAutomation
-        ? 'El flujo de esta publicación está pausado y "Responder comentarios con IA" está desactivado: no se respondió.'
-        : 'Esta publicación no tiene un flujo activo y "Responder comentarios con IA" está desactivado: no se respondió.';
+      let note;
+      if (pausedExactFlow) {
+        note = 'El flujo de esta publicación está pausado y "Responder comentarios con IA" está desactivado: no se respondió.';
+      } else if (defaultKeywordMiss) {
+        note = `El comentario no coincidió con las palabras clave de ${flowSourceLabel} y "Responder comentarios con IA" está desactivado: no se respondió.`;
+      } else if (unavailableDefault) {
+        note = 'El flujo predeterminado de la cuenta está pausado o ya no existe, y "Responder comentarios con IA" está desactivado: no se respondió. Activa o elige otro flujo predeterminado en Automations.';
+      } else if (activeFlowCount > 1) {
+        note = 'Esta publicación no tiene un flujo propio y la cuenta tiene varios flujos activos sin un flujo predeterminado elegido, y "Responder comentarios con IA" está desactivado: no se respondió. Elige un flujo predeterminado en Automations.';
+      } else {
+        note = 'Esta publicación no tiene un flujo activo y "Responder comentarios con IA" está desactivado: no se respondió.';
+      }
       console.log(`⏭️ [FB Comment] ${note} post=${postId || '(sin post)'}`);
       await recordCommentOutcome(config, {
         platform: 'facebook',
@@ -219,9 +255,18 @@ export const handleIncomingComment = async (webhookData) => {
       sentAt: new Date(),
     });
 
-    const note = postAutomation
-      ? 'El flujo de esta publicación está pausado; respondió la IA general porque "Responder comentarios con IA" está activado. Activa el flujo en Automations para usar tus respuestas fijas.'
-      : 'Esta publicación no tiene un flujo activo; respondió la IA general porque "Responder comentarios con IA" está activado. Aplica un flujo a esta publicación en Automations si querías usar tus respuestas fijas.';
+    let note;
+    if (pausedExactFlow) {
+      note = 'El flujo de esta publicación está pausado; respondió la IA general porque "Responder comentarios con IA" está activado. Activa el flujo en Automations para usar tus respuestas fijas.';
+    } else if (defaultKeywordMiss) {
+      note = `El comentario no coincidió con las palabras clave de ${flowSourceLabel}; respondió la IA general porque "Responder comentarios con IA" está activado.`;
+    } else if (unavailableDefault) {
+      note = 'El flujo predeterminado de la cuenta está pausado o ya no existe; respondió la IA general porque "Responder comentarios con IA" está activado. Activa o elige un flujo predeterminado en Automations.';
+    } else if (activeFlowCount > 1) {
+      note = 'Esta publicación no tiene un flujo propio y la cuenta tiene varios flujos activos sin un flujo predeterminado elegido; respondió la IA general porque "Responder comentarios con IA" está activado. Elige un flujo predeterminado en Automations para que también responda en anuncios y publicaciones nuevas.';
+    } else {
+      note = 'Esta publicación no tiene un flujo activo; respondió la IA general porque "Responder comentarios con IA" está activado. Configura un flujo predeterminado en Automations para responder anuncios y publicaciones sin flujo propio.';
+    }
     console.log(`✅ [FB Comment] ${note} post=${postId || '(sin post)'}`);
     await recordCommentOutcome(config, {
       platform: 'facebook',

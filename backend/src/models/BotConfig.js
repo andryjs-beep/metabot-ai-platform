@@ -136,6 +136,10 @@ const botConfigSchema = new mongoose.Schema(
     metaInstagramUsername: { type: String, default: '' },
     metaPageId: { type: String, default: '' },
     metaPageName: { type: String, default: '' },
+    // Account-wide fallback flow for comments on posts/ads that have no
+    // post-specific Automation (for example dark ads or newly published posts).
+    defaultInstagramAutomationId: { type: String, default: '' },
+    defaultFacebookAutomationId: { type: String, default: '' },
     // True when Meta stopped granting access to the stored Page (for example
     // because it was unchecked during another account's OAuth dialog).
     metaPageNeedsReconnect: { type: Boolean, default: false },

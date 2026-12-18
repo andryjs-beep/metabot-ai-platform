@@ -51,6 +51,87 @@ export const findAutomationForPost = async (platform, postId) => {
 };
 
 /**
+ * Resolve the flow that should own an incoming comment.
+ *
+ * 1. Exact post flow: a flow saved for that post owns the comment, even when
+ *    it is paused (callers inspect isActive and decide whether generic AI may
+ *    answer).
+ * 2. Account-wide default flow configured in Automations (works for ads, dark
+ *    posts, newly published posts and comments without a media id).
+ * 3. When no default is configured and the account has exactly ONE active flow
+ *    for the platform, use it as an implicit default. With several active
+ *    flows we never guess: the user must choose which one is the default.
+ */
+export const findAutomationForComment = async (platform, postId, config = null) => {
+  const ownerId = getTenantOwnerId();
+  if (!ownerId) {
+    return { automation: null, source: 'none', activeFlowCount: 0 };
+  }
+
+  const normalizedPostId = String(postId || '').trim();
+  if (normalizedPostId) {
+    const exact = await Automation.findOne({
+      ownerId,
+      platform,
+      postId: normalizedPostId,
+    });
+    if (exact) {
+      return { automation: exact, source: 'post', activeFlowCount: null };
+    }
+  }
+
+  let tenantConfig = config;
+  if (!tenantConfig) {
+    try {
+      tenantConfig = await BotConfig.findOne({ ownerId }).lean();
+    } catch {
+      tenantConfig = null;
+    }
+  }
+
+  const configuredId = String(
+    (platform === 'instagram'
+      ? tenantConfig?.defaultInstagramAutomationId
+      : tenantConfig?.defaultFacebookAutomationId) || ''
+  ).trim();
+
+  if (configuredId) {
+    if (!/^[a-f0-9]{24}$/i.test(configuredId)) {
+      return { automation: null, source: 'default-unavailable', activeFlowCount: null };
+    }
+    const configured = await Automation.findOne({
+      _id: configuredId,
+      ownerId,
+      platform,
+      isActive: true,
+    });
+    if (configured) {
+      return { automation: configured, source: 'default', activeFlowCount: null };
+    }
+    // A broken or paused default must not silently fall back to a random flow.
+    return { automation: null, source: 'default-unavailable', activeFlowCount: null };
+  }
+
+  const activeFlows = await Automation.find({
+    ownerId,
+    platform,
+    isActive: true,
+  }).limit(2);
+  if (activeFlows.length === 1) {
+    return {
+      automation: activeFlows[0],
+      source: 'single',
+      activeFlowCount: 1,
+    };
+  }
+  return {
+    automation: null,
+    source: 'none',
+    activeFlowCount: activeFlows.length,
+  };
+};
+
+/**
  * True when the comment triggers the flow (any comment, or a keyword match).
  */
 export const matchesAutomationTrigger = (automation, commentText = '') => {

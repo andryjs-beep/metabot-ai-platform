@@ -87,6 +87,9 @@ export default function Automations() {
   const [bulkError, setBulkError] = useState('')
   const [adsLoading, setAdsLoading] = useState(false)
   const [adsFeedback, setAdsFeedback] = useState('')
+  const [adsReconnectRequired, setAdsReconnectRequired] = useState(false)
+  const [defaultSaving, setDefaultSaving] = useState('')
+  const [defaultError, setDefaultError] = useState('')
   const [saveError, setSaveError] = useState('')
 
   const { data: postsResponse, isFetching: postsLoading, refetch: refetchPosts } = useQuery({
@@ -95,9 +98,9 @@ export default function Automations() {
       api.get('/automations/posts', { params: { platform: platformFilter } }).then((r) => r.data),
   })
 
-  const { data: savedAutomations } = useQuery({
+  const { data: automationsResponse } = useQuery({
     queryKey: ['automations'],
-    queryFn: () => api.get('/automations').then((r) => r.data?.data ?? []),
+    queryFn: () => api.get('/automations').then((r) => r.data),
   })
 
   const livePosts = Array.isArray(postsResponse?.data) ? postsResponse.data : []
@@ -113,7 +116,10 @@ export default function Automations() {
     }
   }, [posts, selectedPost])
 
-  const automationsList = Array.isArray(savedAutomations) ? savedAutomations : []
+  const automationsList = Array.isArray(automationsResponse?.data) ? automationsResponse.data : []
+  const defaultFlows = automationsResponse?.defaultFlows || { instagram: '', facebook: '' }
+  const activeAutomationsByPlatform = (platform) =>
+    automationsList.filter((a) => a.platform === platform && a.isActive !== false)
 
   const getAutomationForPost = (post) => {
     if (!post) return null
@@ -147,7 +153,38 @@ export default function Automations() {
     } else {
       setFlow(DEFAULT_FLOW)
     }
-  }, [selectedPost?.postId, selectedPost?.platform, savedAutomations])
+  }, [selectedPost?.postId, selectedPost?.platform, automationsResponse])
+
+  const saveDefaultFlow = async (platform, automationId) => {
+    setDefaultSaving(platform)
+    setDefaultError('')
+    try {
+      await api.put('/automations/default-flow', { platform, automationId })
+      await queryClient.invalidateQueries({ queryKey: ['automations'] })
+    } catch (err) {
+      setDefaultError(
+        err?.response?.data?.error ||
+          err?.response?.data?.errors?.[0]?.msg ||
+          'No se pudo guardar el flujo predeterminado.'
+      )
+    } finally {
+      setDefaultSaving('')
+    }
+  }
+
+  const handleReconnectMeta = async () => {
+    setAdsFeedback('')
+    try {
+      const res = await api.get('/auth/meta/login', { params: { rerequest: 1 } })
+      const authUrl = res.data?.data?.authUrl
+      if (!authUrl) throw new Error('No se recibió la URL de conexión de Meta.')
+      window.location.href = authUrl
+    } catch (err) {
+      setAdsFeedback(
+        err?.response?.data?.error || 'No se pudo iniciar la reconexión con Meta.'
+      )
+    }
+  }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -331,6 +368,90 @@ export default function Automations() {
 
       {/* Right Panel: ManyChat Flow Builder */}
       <div className="flex-1 min-w-0 min-h-0 lg:overflow-y-auto bg-gray-50 dark:bg-gray-950 p-4 sm:p-5 lg:p-6">
+        <div className="max-w-6xl mx-auto mb-6">
+          <div className="bg-white dark:bg-gray-900 p-4 sm:p-5 rounded-2xl border border-purple-100 dark:border-purple-900/60 shadow-sm space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-300 shrink-0">
+                <Workflow size={18} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                  Flujo predeterminado para anuncios y publicaciones sin flujo
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Si un comentario llega desde un anuncio, una publicación oculta o un post sin
+                  flujo propio, MetaBot usará este flujo. Si la cuenta tiene un solo flujo activo,
+                  se usa automáticamente.
+                </p>
+              </div>
+            </div>
+            {defaultError && (
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+                <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                <span>{defaultError}</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {['instagram', 'facebook'].map((platform) => {
+                const platformFlows = automationsList.filter((a) => a.platform === platform)
+                const activeFlows = platformFlows.filter((a) => a.isActive !== false)
+                const selectedId = defaultFlows[platform] || ''
+                const selectedFlow = platformFlows.find(
+                  (a) => String(a._id) === String(selectedId)
+                )
+                const selectedIsActive = Boolean(selectedFlow && selectedFlow.isActive !== false)
+                const needsChoice = !selectedId && activeFlows.length > 1
+                const autoSingle = !selectedId && activeFlows.length === 1
+                return (
+                  <div
+                    key={platform}
+                    className="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <PlatformBadge platform={platform} size="xs" />
+                      {defaultSaving === platform && (
+                        <Loader2 size={13} className="animate-spin text-purple-500" />
+                      )}
+                    </div>
+                    <select
+                      value={selectedId}
+                      onChange={(e) => saveDefaultFlow(platform, e.target.value)}
+                      disabled={defaultSaving === platform}
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-white disabled:opacity-60"
+                    >
+                      <option value="">Automático (usar el único flujo activo)</option>
+                      {platformFlows.map((a) => (
+                        <option key={a._id} value={a._id}>
+                          {a.isActive !== false ? 'Activo' : 'Pausado'} ·{' '}
+                          {String(a.postCaption || a.postId || 'Flujo').slice(0, 70)}
+                        </option>
+                      ))}
+                    </select>
+                    <p
+                      className={`text-[11px] ${
+                        needsChoice || (selectedId && !selectedIsActive)
+                          ? 'text-amber-600 dark:text-amber-400 font-medium'
+                          : 'text-gray-500 dark:text-gray-400'
+                      }`}
+                    >
+                      {selectedId && !selectedIsActive
+                        ? 'El flujo elegido está pausado o ya no existe. Actívalo o elige otro.'
+                        : needsChoice
+                          ? `Hay ${activeFlows.length} flujos activos. Elige cuál debe responder anuncios y publicaciones sin flujo propio.`
+                          : autoSingle
+                            ? `Se usará automáticamente: ${String(
+                                activeFlows[0].postCaption || activeFlows[0].postId
+                              ).slice(0, 70)}`
+                            : activeFlows.length === 0
+                              ? 'No hay flujos activos. Crea y activa uno para usarlo como predeterminado.'
+                              : 'Se usará el único flujo activo si existe o el que elijas aquí.'}
+                    </p>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </div>
         {selectedPost ? (
           <div className="max-w-6xl mx-auto space-y-6">
             {/* Header */}
@@ -758,7 +879,7 @@ export default function Automations() {
               <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                    Anuncios activos de Meta Ads o ID manual:
+                    Anuncios activos de Meta Ads o ID de publicación:
                   </p>
                   <button
                     type="button"
@@ -766,12 +887,14 @@ export default function Automations() {
                     onClick={async () => {
                       setAdsLoading(true)
                       setAdsFeedback('')
+                      setAdsReconnectRequired(false)
                       try {
                         const res = await api.get('/automations/ads')
                         const imported = Array.isArray(res.data?.data) ? res.data.data : []
                         const warnings = Array.isArray(res.data?.warnings)
                           ? res.data.warnings.filter(Boolean)
                           : []
+                        setAdsReconnectRequired(Boolean(res.data?.reconnectRequired))
                         if (imported.length === 0) {
                           const detail = warnings.length ? ` ${warnings.join(' ')}` : ''
                           setAdsFeedback(
@@ -787,9 +910,13 @@ export default function Automations() {
                           setAdsFeedback(`Se importaron ${imported.length} anuncio(s) activo(s).${detail}`)
                         }
                       } catch (err) {
-                        setAdsFeedback(
+                        const message =
                           err?.response?.data?.error || 'Error al importar anuncios activos de Meta.'
+                        setAdsReconnectRequired(
+                          Boolean(err?.response?.data?.reconnectRequired) ||
+                            /access token|sesión|session|reconectar|ads_read|inválid/i.test(message)
                         )
+                        setAdsFeedback(message)
                       } finally {
                         setAdsLoading(false)
                       }
@@ -801,12 +928,24 @@ export default function Automations() {
                   </button>
                 </div>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Solo se muestran anuncios de la Fanpage/Instagram conectada en esta cuenta.
+                  Solo se muestran anuncios de la Fanpage/Instagram conectada en esta cuenta. Los
+                  anuncios ocultos o publicaciones sin flujo propio usan el flujo predeterminado de
+                  la cuenta.
                 </p>
                 {adsFeedback && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
                     {adsFeedback}
                   </p>
+                )}
+                {adsReconnectRequired && (
+                  <button
+                    type="button"
+                    onClick={handleReconnectMeta}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
+                  >
+                    <RefreshCw size={13} />
+                    Reconectar Meta para renovar el token
+                  </button>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <select
@@ -821,7 +960,7 @@ export default function Automations() {
                     type="text"
                     value={customAdId}
                     onChange={(e) => setCustomAdId(e.target.value)}
-                    placeholder="Ej: 18002195616019532"
+                    placeholder="ID de la publicación (no del anuncio)"
                     className="flex-1 min-w-[180px] px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-800 dark:text-white"
                   />
                   <button
