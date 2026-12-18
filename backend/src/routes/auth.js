@@ -532,7 +532,7 @@ const subscribePageBestEffort = async (
     igHasPostbacks: false,
   };
 
-  const requiredPageFields = ['messages', 'messaging_postbacks', 'feed', 'standby'];
+  const requiredPageFields = ['messages', 'messaging_postbacks', 'feed'];
   const pageBefore = await readSubscribedApps(pageId, pageAccessToken);
   result.pageFieldsBefore = fieldsForConfiguredApp(pageBefore, appId);
   result.pageFieldsBeforeError = pageBefore.error || '';
@@ -583,7 +583,7 @@ const subscribePageBestEffort = async (
   }
 
   if (igAccountId) {
-    const requiredIgFields = ['comments', 'messages', 'messaging_postbacks', 'standby'];
+    const requiredIgFields = ['comments', 'messages', 'messaging_postbacks'];
     const igBefore = await readSubscribedApps(igAccountId, pageAccessToken);
     result.igFieldsBefore = fieldsForConfiguredApp(igBefore, appId);
     result.igFieldsBeforeError = igBefore.error || '';
@@ -1490,7 +1490,27 @@ router.post('/meta/diagnose', requireAuth, async (req, res, next) => {
     const diagnostic = await diagnoseMetaConnection(req, config);
     res.json({ success: true, data: diagnostic });
   } catch (error) {
-    next(error);
+    console.error(`❌ [Meta Diagnose] Falló el diagnóstico para tenant=${req.user?.id}:`, error.message);
+    res.json({
+      success: false,
+      data: {
+        ok: false,
+        warnings: [`El diagnóstico interno falló antes de completar: ${error.message}`],
+        notes: [],
+        repaired: [],
+        page: null,
+        instagram: null,
+        pageWebhooks: null,
+        instagramWebhooks: null,
+        appWebhooks: null,
+        tokens: null,
+        lastWebhookAt: null,
+        lastWebhookKind: '',
+        lastComment: null,
+        lastButton: null,
+        lastDm: null,
+      },
+    });
   }
 });
 
