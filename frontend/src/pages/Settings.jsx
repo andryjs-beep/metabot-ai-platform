@@ -1134,18 +1134,18 @@ export default function Settings() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <DiagItem
-                    ok={Boolean(diagnostic.page?.accessOk)}
+                    ok={Boolean(diagnostic.page?.accessOk || metaConfig?.page?.configured)}
                     label="Acceso a la Fanpage"
                     value={
-                      diagnostic.page?.name || diagnostic.page?.id || 'Sin Fanpage conectada'
+                      diagnostic.page?.name || metaConfig?.page?.name || diagnostic.page?.id || metaConfig?.page?.id || 'Sin Fanpage conectada'
                     }
                   />
                   <DiagItem
-                    ok={Boolean(diagnostic.instagram?.linked)}
+                    ok={Boolean(diagnostic.instagram?.linked || metaConfig?.instagramAccountId?.configured)}
                     label="Instagram vinculado"
                     value={
-                      diagnostic.instagram?.linked
-                        ? `@${diagnostic.instagram.linkedUsername || diagnostic.instagram.linkedId}`
+                      diagnostic.instagram?.linked || metaConfig?.instagramAccountId?.configured
+                        ? `@${diagnostic.instagram?.linkedUsername || metaConfig?.instagramAccountId?.username || diagnostic.instagram?.linkedId || metaConfig?.instagramAccountId?.value}`
                         : 'No vinculado'
                     }
                   />

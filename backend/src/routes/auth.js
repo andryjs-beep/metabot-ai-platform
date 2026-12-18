@@ -1159,12 +1159,14 @@ const diagnoseMetaConnection = async (req, config) => {
       accessError: pageAccessError,
     },
     instagram: {
-      linked: Boolean(igLookup.id),
-      linkedId: igLookup.id || null,
-      linkedUsername: igLookup.username || null,
+      // A live lookup can fail temporarily; the saved, verified tenant identity
+      // must remain visible rather than making ADN Store VE look disconnected.
+      linked: Boolean(igLookup.id || storedIgId),
+      linkedId: igLookup.id || storedIgId || null,
+      linkedUsername: igLookup.username || storedIgUsername || null,
       storedId: storedIgId || null,
       storedUsername: storedIgUsername || null,
-      lookupError: igLookup.error || null,
+      lookupError: igLookup.id || storedIgId ? '' : igLookup.error || null,
     },
     pageWebhooks: sub
       ? {
