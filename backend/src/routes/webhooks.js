@@ -497,12 +497,54 @@ const describeMessagingEvent = (event) => {
   return 'unknown';
 };
 
-const logStandbyEvents = (platform, entry) => {
+const recordMessagingEventDiagnostics = async (config, platform, event, kind) => {
+  if (!config?._id) return;
+  const senderId = event?.sender?.id;
+  const payload = event?.postback?.payload || event?.message?.quick_reply?.payload || '';
+  await BotConfig.updateOne(
+    { _id: config._id },
+    {
+      $set: {
+        metaLastMessagingAt: new Date(),
+        metaLastMessagingPlatform: platform,
+        metaLastMessagingKind: kind,
+        metaLastMessagingSender: senderId ? `…${String(senderId).slice(-5)}` : '',
+        metaLastMessagingPayload: String(payload).slice(0, 120),
+        metaLastMessagingNote:
+          kind === 'standby'
+            ? 'Meta envió el evento por el canal standby; otra app puede tener el control del hilo.'
+            : 'Evento de mensajería recibido y clasificado por el webhook.',
+      },
+    }
+  ).catch((error) => {
+    console.warn(`⚠️ [${platform} Webhook] Could not persist messaging diagnostic: ${error.message}`);
+  });
+};
+
+const logStandbyEvents = async (platform, entry, config) => {
   for (const event of entry?.standby || []) {
     const sender = event?.sender?.id ? `…${String(event.sender.id).slice(-5)}` : 'unknown';
+    const kind = describeMessagingEvent(event);
     console.warn(
-      `📥 [${platform} Webhook] standby event received and intentionally not answered; kind=${describeMessagingEvent(event)}, entry=${entry?.id || 'unknown'}, sender=${sender}`
+      `📥 [${platform} Webhook] standby event received and intentionally not answered; kind=${kind}, entry=${entry?.id || 'unknown'}, sender=${sender}`
     );
+    if (config?._id) {
+      await BotConfig.updateOne(
+        { _id: config._id },
+        {
+          $set: {
+            metaLastStandbyAt: new Date(),
+            metaLastStandbyPlatform: platform,
+            metaLastStandbyKind: kind,
+            metaLastStandbyEntry: String(entry?.id || '').slice(0, 100),
+            metaLastStandbySender: sender,
+          },
+        }
+      ).catch((error) => {
+        console.warn(`⚠️ [${platform} Webhook] Could not persist standby diagnostic: ${error.message}`);
+      });
+      await recordMessagingEventDiagnostics(config, platform, event, 'standby');
+    }
   }
 };
 
@@ -540,6 +582,7 @@ export const processMessagingEvent = async ({
 
   const eventKind = describeMessagingEvent(event);
   const maskedSender = senderId ? `…${String(senderId).slice(-5)}` : 'unknown';
+  await recordMessagingEventDiagnostics(config, platform, event, eventKind);
   console.info(`📨 [${platform} Webhook] ${eventKind} recibido; sender=${maskedSender}.`);
 
   try {
@@ -678,7 +721,7 @@ const processWebhookEvent = async (body) => {
               handleDM: handleIncomingDM,
             });
           }
-          logStandbyEvents('Instagram', entry);
+          await logStandbyEvents('Instagram', entry, config);
         });
       }
     }
@@ -756,7 +799,7 @@ const processWebhookEvent = async (body) => {
               handleDM: handleFBDM,
             });
           }
-          logStandbyEvents('Facebook', entry);
+          await logStandbyEvents('Facebook', entry, config);
         });
       }
     }

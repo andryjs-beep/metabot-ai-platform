@@ -532,7 +532,7 @@ const subscribePageBestEffort = async (
     igHasPostbacks: false,
   };
 
-  const requiredPageFields = ['messages', 'messaging_postbacks', 'feed'];
+  const requiredPageFields = ['messages', 'messaging_postbacks', 'feed', 'standby'];
   const pageBefore = await readSubscribedApps(pageId, pageAccessToken);
   result.pageFieldsBefore = fieldsForConfiguredApp(pageBefore, appId);
   result.pageFieldsBeforeError = pageBefore.error || '';
@@ -583,7 +583,7 @@ const subscribePageBestEffort = async (
   }
 
   if (igAccountId) {
-    const requiredIgFields = ['comments', 'messages', 'messaging_postbacks'];
+    const requiredIgFields = ['comments', 'messages', 'messaging_postbacks', 'standby'];
     const igBefore = await readSubscribedApps(igAccountId, pageAccessToken);
     result.igFieldsBefore = fieldsForConfiguredApp(igBefore, appId);
     result.igFieldsBeforeError = igBefore.error || '';
@@ -832,6 +832,48 @@ const inspectTenantMetaTokens = async (config, appId, appSecret) => {
   };
 };
 
+const configurePageAppWebhook = async ({ appId, appSecret, callbackUrl, verifyToken, existing }) => {
+  if (!appId || !appSecret || !callbackUrl) {
+    return { attempted: false, ok: false, error: 'Faltan App ID, App Secret o URL de callback.' };
+  }
+  if (!verifyToken) {
+    return { attempted: false, ok: false, error: 'Falta META_VERIFY_TOKEN o el Verify Token guardado en esta cuenta.' };
+  }
+
+  const requiredFields = ['messages', 'messaging_postbacks', 'feed'];
+  const beforeFields = existing?.fields || [];
+  const missing = requiredFields.filter((field) => !beforeFields.includes(field));
+  if (!missing.length && existing?.active !== false) {
+    return { attempted: false, ok: true, fieldsBefore: beforeFields, fieldsAfter: beforeFields };
+  }
+
+  const fields = [...new Set([...beforeFields, ...requiredFields])];
+  const params = new URLSearchParams({
+    object: 'page',
+    callback_url: callbackUrl,
+    verify_token: verifyToken || process.env.META_VERIFY_TOKEN || '',
+    fields: fields.join(','),
+    include_values: 'true',
+    access_token: `${appId}|${appSecret}`,
+  });
+
+  try {
+    const res = await metaFetch(`${GRAPH_BASE_URL}/${encodeURIComponent(appId)}/subscriptions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      const details = normalizeMetaGraphError(body, res.status);
+      return { attempted: true, ok: false, error: formatMetaGraphError(details), errorDetails: details, fieldsBefore: beforeFields, fieldsAfter: beforeFields };
+    }
+    return { attempted: true, ok: true, fieldsBefore: beforeFields, fieldsAfter: fields };
+  } catch (error) {
+    return { attempted: true, ok: false, error: error.message, fieldsBefore: beforeFields, fieldsAfter: beforeFields };
+  }
+};
+
 const buildLastCommentInfo = (config) => ({
   at: config.metaLastCommentAt || null,
   platform: config.metaLastCommentPlatform || '',
@@ -856,6 +898,23 @@ const buildLastDmInfo = (config) => ({
   user: config.metaLastDmUser || '',
   outcome: config.metaLastDmOutcome || '',
   note: config.metaLastDmNote || '',
+});
+
+const buildLastMessagingInfo = (config) => ({
+  at: config.metaLastMessagingAt || null,
+  platform: config.metaLastMessagingPlatform || '',
+  kind: config.metaLastMessagingKind || '',
+  sender: config.metaLastMessagingSender || '',
+  payload: config.metaLastMessagingPayload || '',
+  note: config.metaLastMessagingNote || '',
+});
+
+const buildLastStandbyInfo = (config) => ({
+  at: config.metaLastStandbyAt || null,
+  platform: config.metaLastStandbyPlatform || '',
+  kind: config.metaLastStandbyKind || '',
+  entry: config.metaLastStandbyEntry || '',
+  sender: config.metaLastStandbySender || '',
 });
 
 /**
@@ -1030,6 +1089,22 @@ const diagnoseMetaConnection = async (req, config) => {
   }
   const expectedCallbackUrl = `${getBackendBaseUrl(req)}/api/webhook`;
   const normalizeUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+  const verifyToken = config.metaVerifyToken || process.env.META_VERIFY_TOKEN || '';
+  const pageAppRepair = await configurePageAppWebhook({
+    appId,
+    appSecret,
+    callbackUrl: expectedCallbackUrl,
+    verifyToken,
+    existing: appWebhooks.objects?.page,
+  });
+
+  if (pageAppRepair.attempted) {
+    if (pageAppRepair.ok) {
+      repaired.push('Se reparó el webhook a nivel de app Meta para el objeto "page" conservando los campos existentes.');
+    } else {
+      warnings.push(`No se pudo reparar el webhook de app para "page": ${pageAppRepair.error}`);
+    }
+  }
 
   if (!appWebhooks.ok) {
     notes.push(`No se pudo verificar la configuración de webhooks de la app: ${appWebhooks.error}`);
@@ -1123,6 +1198,7 @@ const diagnoseMetaConnection = async (req, config) => {
       errorDetails: appWebhooks.errorDetails || null,
       expectedCallbackUrl,
       objects: appWebhooks.objects,
+      pageRepair,
     },
     tokens: tokenDiagnostics,
     lastWebhookAt: config.metaLastWebhookAt || null,
@@ -1130,6 +1206,8 @@ const diagnoseMetaConnection = async (req, config) => {
     lastComment: buildLastCommentInfo(config),
     lastButton: buildLastButtonInfo(config),
     lastDm: buildLastDmInfo(config),
+    lastMessaging: buildLastMessagingInfo(config),
+    lastStandby: buildLastStandbyInfo(config),
     repaired,
     notes,
     warnings,
@@ -1370,6 +1448,8 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         lastComment: buildLastCommentInfo(config),
         lastButton: buildLastButtonInfo(config),
         lastDm: buildLastDmInfo(config),
+        lastMessaging: buildLastMessagingInfo(config),
+        lastStandby: buildLastStandbyInfo(config),
         needsReconnect: Boolean(config.metaPageNeedsReconnect || pageAccessError),
         availablePages: sanitizePagesForClient(config.metaAvailablePages),
         appId: {

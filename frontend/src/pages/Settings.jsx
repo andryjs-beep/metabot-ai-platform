@@ -1086,6 +1086,37 @@ export default function Settings() {
               </div>
             )}
 
+            {metaConfig?.lastMessaging?.at && (
+              <div className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white/80 dark:bg-gray-900/60 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                <p>
+                  <b>Último evento de mensajería recibido:</b>{' '}
+                  {new Date(metaConfig.lastMessaging.at).toLocaleString()}
+                  {metaConfig.lastMessaging.platform ? ` · ${metaConfig.lastMessaging.platform}` : ''}
+                  {metaConfig.lastMessaging.kind ? ` · ${metaConfig.lastMessaging.kind}` : ''}
+                  {metaConfig.lastMessaging.sender ? ` · ${metaConfig.lastMessaging.sender}` : ''}
+                </p>
+                {metaConfig.lastMessaging.payload && (
+                  <p className="break-all">Payload: {metaConfig.lastMessaging.payload}</p>
+                )}
+                {metaConfig.lastMessaging.note && (
+                  <p>↳ {metaConfig.lastMessaging.note}</p>
+                )}
+              </div>
+            )}
+
+            {metaConfig?.lastStandby?.at && (
+              <div className="w-full rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/20 p-3 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                <p>
+                  <b>Último evento standby:</b>{' '}
+                  {new Date(metaConfig.lastStandby.at).toLocaleString()}
+                  {metaConfig.lastStandby.platform ? ` · ${metaConfig.lastStandby.platform}` : ''}
+                  {metaConfig.lastStandby.kind ? ` · ${metaConfig.lastStandby.kind}` : ''}
+                  {metaConfig.lastStandby.entry ? ` · entry ${metaConfig.lastStandby.entry}` : ''}
+                </p>
+                <p>Otra app puede tener el control del hilo; el evento no fue respondido por este bot.</p>
+              </div>
+            )}
+
             {diagnostic && (
               <div className="space-y-2.5 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-white/90 dark:bg-gray-900/70 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -1191,6 +1222,17 @@ export default function Settings() {
                     )}
                     <p>{diagnostic.tokens.reviewNotice}</p>
                   </div>
+                )}
+
+                {diagnostic.appWebhooks?.pageRepair?.attempted && (
+                  <p className={diagnostic.appWebhooks.pageRepair.ok
+                    ? 'p-2 rounded-lg bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-200'
+                    : 'p-2 rounded-lg bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-200'}>
+                    {diagnostic.appWebhooks.pageRepair.ok ? '✅' : '⚠️'}{' '}
+                    Webhook app Meta (Page): {diagnostic.appWebhooks.pageRepair.ok
+                      ? `campos: ${diagnostic.appWebhooks.pageRepair.fieldsAfter.join(', ')}`
+                      : diagnostic.appWebhooks.pageRepair.error}
+                  </p>
                 )}
 
                 {diagnostic.repaired?.map((msg, i) => (

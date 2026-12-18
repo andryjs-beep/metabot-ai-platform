@@ -137,6 +137,7 @@ export const sendInstagramDM = async (recipientId, message) => {
   return graphPost(`${igAccountId}/messages`, {
     recipient: { id: recipientId },
     message: { text: message },
+    messaging_type: 'RESPONSE',
   });
 };
 
@@ -263,6 +264,7 @@ export const sendButtonDM = async (
     return graphPost(`${endpointId}/messages`, {
       recipient: recipientObj,
       message: messagePayload,
+      messaging_type: 'RESPONSE',
     });
   }
 
