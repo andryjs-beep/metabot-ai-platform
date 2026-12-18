@@ -271,7 +271,7 @@ export const handleIncomingDM = async (webhookData) => {
     const mediaUrl =
       webhookData.message?.attachments?.[0]?.payload?.url || null;
 
-    if (!senderId) return;
+    if (!senderId) return false;
 
     const ownerId = getTenantOwnerId();
     if (!ownerId) throw new Error('El webhook no tiene un tenant resuelto.');
@@ -285,7 +285,7 @@ export const handleIncomingDM = async (webhookData) => {
       senderId === config.metaPageId ||
       senderId === config.metaInstagramAccountId
     ) {
-      return;
+      return true;
     }
 
     // Handle button taps delivered as text/quick_reply instead of postback.
@@ -296,7 +296,7 @@ export const handleIncomingDM = async (webhookData) => {
       msgText,
       webhookData.message?.quick_reply?.payload || ''
     );
-    if (handledButton) return;
+    if (handledButton) return true;
 
     // Fetch user profile (best-effort)
     stage = 'obtener perfil del cliente';
@@ -347,7 +347,7 @@ export const handleIncomingDM = async (webhookData) => {
         : 'El DM se guardó, pero la IA está pausada para esta conversación.';
       await recordDmOutcome(config, 'facebook', 'stored_no_reply', note, senderName || senderId);
       console.warn(`⏭️ [FB DM] ${note} (${senderId})`);
-      return;
+      return true;
     }
 
     stage = 'generar respuesta de IA';
@@ -382,8 +382,10 @@ export const handleIncomingDM = async (webhookData) => {
 
     await recordDmOutcome(config, 'facebook', 'replied', 'DM guardado y respondido por Facebook.', senderName || senderId);
     console.log(`✅ [FB DM] Replied to user ${senderId}`);
+    return true;
   } catch (error) {
     await recordDmOutcome(config, 'facebook', 'error', `${stage}: ${error.message}`, senderName || senderId);
     console.error(`❌ [FB DM] Error handling DM from ${senderId || 'unknown'} at ${stage}:`, error.message);
+    return false;
   }
 };

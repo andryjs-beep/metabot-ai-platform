@@ -7,7 +7,12 @@ import { handleIncomingComment as handleInstagramComment, handleIncomingDM as ha
 import { handleIncomingComment as handleFacebookComment, handleIncomingDM as handleFacebookDM } from '../src/services/facebookService.js';
 import { runWithTenant } from '../src/utils/tenantContext.js';
 import { normalizeWhatsAppNumber } from '../src/utils/whatsappNumber.js';
-import { getMessagingEventDedupeId } from '../src/routes/webhooks.js';
+import {
+  extractMessagingEventsFromChange,
+  getMessagingEventDedupeId,
+  processMessagingEvent,
+} from '../src/routes/webhooks.js';
+import { tryHandleButtonClickMessage } from '../src/services/automationService.js';
 
 const withTenantConfig = async (ownerId, config, run) => {
   const original = BotConfig.getForUser;
@@ -88,6 +93,90 @@ test('Instagram postback dedupe uses click identity rather than original button 
     getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-textile'),
     getMessagingEventDedupeId('ig', { message: { mid: 'same-mid' } }, 'tenant-store-ve')
   );
+});
+
+test('messaging_postbacks and messages change fields normalize into webhook events', () => {
+  const postback = {
+    sender: { id: 'customer-igsid' },
+    timestamp: 1712345678901,
+    postback: { title: 'HAZ CLIC WHATSAPP', payload: 'AUTO_FLOW:flow-id' },
+  };
+  const message = {
+    sender: { id: 'customer-igsid' },
+    timestamp: 1712345678902,
+    message: { mid: 'inbound-message-mid', text: 'Hola' },
+  };
+
+  assert.deepEqual(
+    extractMessagingEventsFromChange({ field: 'messaging_postbacks', value: postback }),
+    [postback]
+  );
+  assert.deepEqual(
+    extractMessagingEventsFromChange({ field: 'messages', value: { messaging: [message] } }),
+    [message]
+  );
+  assert.deepEqual(extractMessagingEventsFromChange({ field: 'comments', value: postback }), []);
+});
+
+test('processing a flow postback does not block the next inbound DM event', async () => {
+  const config = { ownerId: 'tenant-postback-sequence-test' };
+  const seen = [];
+  const postback = {
+    sender: { id: 'customer-igsid' },
+    timestamp: 1712345678910,
+    postback: { title: 'VER CATÁLOGO', payload: 'AUTO_FLOW:flow-sequence-test' },
+  };
+  const nextDm = {
+    sender: { id: 'customer-igsid' },
+    timestamp: 1712345678920,
+    message: { mid: 'after-button-dm-sequence-test', text: 'Tengo una pregunta' },
+  };
+  const options = {
+    platform: 'instagram',
+    config,
+    entryId: 'business-ig-id',
+    handleDM: async () => {
+      seen.push('dm');
+      return true;
+    },
+    handlePostback: async () => {
+      seen.push('postback');
+      return true;
+    },
+  };
+
+  await processMessagingEvent({ ...options, event: postback });
+  await processMessagingEvent({ ...options, event: nextDm });
+
+  assert.deepEqual(seen, ['postback', 'dm']);
+});
+
+test('a button-text fallback does not consume the message when its flow is missing', async () => {
+  const ownerId = 'tenant-missing-button-flow-test';
+  const originals = {
+    find: Automation.find,
+    findOne: Automation.findOne,
+    updateOne: BotConfig.updateOne,
+  };
+  let lastButtonOutcome = '';
+
+  Automation.find = async () => [{ _id: 'missing-flow', dmFlow: { buttonText: 'HAZ CLIC WHATSAPP' } }];
+  Automation.findOne = async () => null;
+  BotConfig.updateOne = async (_filter, update) => {
+    lastButtonOutcome = update.$set?.metaLastButtonOutcome || '';
+  };
+
+  try {
+    const handled = await runWithTenant({ ownerId }, () =>
+      tryHandleButtonClickMessage('instagram', 'customer-igsid', 'HAZ CLIC WHATSAPP')
+    );
+    assert.equal(handled, false, 'the DM should continue through normal storage/AI handling');
+    assert.equal(lastButtonOutcome, 'flow_not_found');
+  } finally {
+    Automation.find = originals.find;
+    Automation.findOne = originals.findOne;
+    BotConfig.updateOne = originals.updateOne;
+  }
 });
 
 const testIncomingDmIsSaved = async ({ platform, handler }) => {

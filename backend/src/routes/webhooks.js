@@ -362,8 +362,33 @@ const isDuplicateEvent = (id) => {
     }
   }
   if (seenEventIds.has(id)) return true;
+  // Reserve while processing so simultaneous deliveries cannot both send the
+  // same follow-up. Failed handlers release it for any later duplicate delivery.
   seenEventIds.set(id, now);
   return false;
+};
+
+const releaseEvent = (id) => {
+  if (id) seenEventIds.delete(id);
+};
+
+const messagingChangeFields = new Set(['messages', 'messaging_postbacks']);
+
+/**
+ * Instagram and Facebook can deliver messaging callbacks in entry.messaging;
+ * some Meta products also represent them under entry.changes. Normalize both
+ * formats so a postback is not silently discarded based on its envelope.
+ */
+export const extractMessagingEventsFromChange = (change) => {
+  if (!messagingChangeFields.has(change?.field) || !change?.value) return [];
+  const values = Array.isArray(change.value) ? change.value : [change.value];
+  return values.flatMap((value) => {
+    if (!value || typeof value !== 'object') return [];
+    if (Array.isArray(value.messaging)) return value.messaging;
+    if (Array.isArray(value.messages)) return value.messages;
+    if (value.postback || value.message) return [value];
+    return [];
+  });
 };
 
 const isOwnAccount = (id, config, entryId) => {
@@ -376,6 +401,54 @@ const isOwnAccount = (id, config, entryId) => {
   );
 };
 
+export const processMessagingEvent = async ({
+  event,
+  platform,
+  config,
+  entryId,
+  handleDM,
+  handlePostback = handlePostbackEvent,
+}) => {
+  if (!event) return;
+
+  const senderId = event.sender?.id;
+  if (isOwnAccount(senderId, config, entryId)) return;
+  if (event.message?.is_echo || event.message?.is_self) return;
+
+  const dedupeId = getMessagingEventDedupeId(platform === 'instagram' ? 'ig' : 'fb', event, config.ownerId);
+  if (dedupeId && isDuplicateEvent(dedupeId)) {
+    console.info(`↩️ [${platform} Webhook] Evento duplicado ignorado (${event.postback ? 'postback' : 'message'}).`);
+    return;
+  }
+
+  const eventKind = event.postback ? 'postback' : event.message ? 'message' : 'other';
+  const maskedSender = senderId ? `…${String(senderId).slice(-5)}` : 'unknown';
+  console.info(`📨 [${platform} Webhook] ${eventKind} recibido; sender=${maskedSender}.`);
+
+  try {
+    let processed = true;
+    if (event.postback) {
+      processed = await handlePostback(event, platform);
+    } else if (event.message) {
+      processed = await handleDM(event);
+    } else {
+      // Delivery/read/reaction notifications are not DM work and are safely ignored.
+      return;
+    }
+
+    if (dedupeId && processed === false) {
+      releaseEvent(dedupeId);
+      console.warn(`⚠️ [${platform} Webhook] ${eventKind} no procesado; se libera el dedupe para permitir reintento.`);
+    }
+  } catch (error) {
+    releaseEvent(dedupeId);
+    console.error(
+      `❌ [${platform} Webhook] Error procesando ${eventKind} de sender=${maskedSender}:`,
+      error.message
+    );
+  }
+};
+
 /**
  * Human-readable summary of what a webhook entry actually contained, so
  * Settings can show "DM de Instagram" instead of only "Instagram".
@@ -386,6 +459,7 @@ const describeWebhookEntry = (platform, entry) => {
   for (const change of entry.changes || []) {
     if (change.field === 'comments') kinds.push('Comentario');
     else if (change.field === 'messages') kinds.push('Mensaje');
+    else if (change.field === 'messaging_postbacks') kinds.push('Botón');
     else if (change.field === 'feed') {
       kinds.push(change.value?.item === 'comment' ? 'Comentario' : 'Publicación');
     }
@@ -437,36 +511,38 @@ const processWebhookEvent = async (body) => {
         ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
-          // Instagram Comments & Messages delivered via "changes" array
+          // Instagram comments and messaging callbacks may arrive in changes[].
           for (const change of entry.changes || []) {
             if (change.field === 'comments') {
-              const cid = change.value?.id;
+              const cid = change.value?.id || change.value?.comment_id;
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`ig_c:${config.ownerId}:${cid}`)) continue;
-              await handleIncomingComment(change);
-            } else if (change.field === 'messages' && change.value) {
-              const msgEvent = change.value;
-              if (isOwnAccount(msgEvent.sender?.id, config, entry.id)) continue;
-              const dedupeId = getMessagingEventDedupeId('ig', msgEvent, config.ownerId);
-              if (dedupeId && isDuplicateEvent(dedupeId)) continue;
-              if (msgEvent.postback) {
-                await handlePostbackEvent(msgEvent, 'instagram');
-              } else if (msgEvent.message && !msgEvent.message.is_echo) {
-                await handleIncomingDM(msgEvent);
+              try {
+                await handleIncomingComment(change);
+              } catch (error) {
+                console.error(`❌ [Instagram Webhook] Error procesando comentario ${cid || 'unknown'}:`, error.message);
               }
+            }
+            for (const messagingEvent of extractMessagingEventsFromChange(change)) {
+              await processMessagingEvent({
+                event: messagingEvent,
+                platform: 'instagram',
+                config,
+                entryId: entry.id,
+                handleDM: handleIncomingDM,
+              });
             }
           }
 
-          // Instagram DMs & Postback button clicks delivered via "messaging" array
+          // Standard Instagram DMs and button postbacks use entry.messaging[].
           for (const messagingEvent of entry.messaging || []) {
-            if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
-            const dedupeId = getMessagingEventDedupeId('ig', messagingEvent, config.ownerId);
-            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
-            if (messagingEvent.postback) {
-              await handlePostbackEvent(messagingEvent, 'instagram');
-            } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
-              await handleIncomingDM(messagingEvent);
-            }
+            await processMessagingEvent({
+              event: messagingEvent,
+              platform: 'instagram',
+              config,
+              entryId: entry.id,
+              handleDM: handleIncomingDM,
+            });
           }
         });
       }
@@ -494,26 +570,38 @@ const processWebhookEvent = async (body) => {
         ).catch(() => {});
 
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
-          // Facebook Comments
+          // Facebook comments and messaging callbacks may arrive in changes[].
           for (const change of entry.changes || []) {
             if (change.field === 'feed' && change.value?.item === 'comment') {
               const cid = change.value?.comment_id || change.value?.id;
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`fb_c:${config.ownerId}:${cid}`)) continue;
-              await handleFBComment(change);
+              try {
+                await handleFBComment(change);
+              } catch (error) {
+                console.error(`❌ [Facebook Webhook] Error procesando comentario ${cid || 'unknown'}:`, error.message);
+              }
+            }
+            for (const messagingEvent of extractMessagingEventsFromChange(change)) {
+              await processMessagingEvent({
+                event: messagingEvent,
+                platform: 'facebook',
+                config,
+                entryId: entry.id,
+                handleDM: handleFBDM,
+              });
             }
           }
 
-          // Facebook Messenger DMs & Postback button clicks
+          // Facebook Messenger DMs and button postbacks use entry.messaging[].
           for (const messagingEvent of entry.messaging || []) {
-            if (isOwnAccount(messagingEvent.sender?.id, config, entry.id)) continue;
-            const dedupeId = getMessagingEventDedupeId('fb', messagingEvent, config.ownerId);
-            if (dedupeId && isDuplicateEvent(dedupeId)) continue;
-            if (messagingEvent.postback) {
-              await handlePostbackEvent(messagingEvent, 'facebook');
-            } else if (messagingEvent.message && !messagingEvent.message.is_echo) {
-              await handleFBDM(messagingEvent);
-            }
+            await processMessagingEvent({
+              event: messagingEvent,
+              platform: 'facebook',
+              config,
+              entryId: entry.id,
+              handleDM: handleFBDM,
+            });
           }
         });
       }

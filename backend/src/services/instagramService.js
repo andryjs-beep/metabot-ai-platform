@@ -282,7 +282,7 @@ export const handleIncomingDM = async (webhookData) => {
     const mediaUrl =
       webhookData.message?.attachments?.[0]?.payload?.url || null;
 
-    if (!senderId) return;
+    if (!senderId) return false;
 
     const ownerId = getTenantOwnerId();
     if (!ownerId) throw new Error('El webhook no tiene un tenant resuelto.');
@@ -297,7 +297,7 @@ export const handleIncomingDM = async (webhookData) => {
       senderId === config.metaPageId ||
       senderId === process.env.META_INSTAGRAM_ACCOUNT_ID
     ) {
-      return;
+      return true;
     }
 
     // Handle button taps that Instagram delivers as text/quick_reply instead of postback.
@@ -308,7 +308,7 @@ export const handleIncomingDM = async (webhookData) => {
       msgText,
       webhookData.message?.quick_reply?.payload || ''
     );
-    if (handledButton) return;
+    if (handledButton) return true;
 
     // Try to fetch user info (non-critical)
     stage = 'obtener perfil del cliente';
@@ -361,7 +361,7 @@ export const handleIncomingDM = async (webhookData) => {
         : 'El DM se guardó, pero la IA está pausada para esta conversación.';
       await recordDmOutcome(config, 'instagram', 'stored_no_reply', note, senderName || senderId);
       console.warn(`⏭️ [IG DM] ${note} (${senderId})`);
-      return;
+      return true;
     }
 
     // Build history (last 10 turns to stay within context window)
@@ -399,8 +399,10 @@ export const handleIncomingDM = async (webhookData) => {
 
     await recordDmOutcome(config, 'instagram', 'replied', 'DM guardado y respondido por Instagram.', senderName || senderId);
     console.log(`✅ [IG DM] Replied to user ${senderId}`);
+    return true;
   } catch (error) {
     await recordDmOutcome(config, 'instagram', 'error', `${stage}: ${error.message}`, senderName || senderId);
     console.error(`❌ [IG DM] Error handling DM from ${senderId || 'unknown'} at ${stage}:`, error.message);
+    return false;
   }
 };

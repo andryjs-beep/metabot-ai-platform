@@ -268,7 +268,7 @@ const processAutomationButtonClick = async (automationId, platform, senderId, bu
   const ownerId = getTenantOwnerId();
   if (!ownerId) {
     await recordButtonOutcome(platform, buttonTitle, 'error', 'No se encontró el tenant de la cuenta que recibió el clic.');
-    return true;
+    return false;
   }
 
   try {
@@ -281,7 +281,7 @@ const processAutomationButtonClick = async (automationId, platform, senderId, bu
       const note = `No se encontró el flujo ${automationId} para esta cuenta y plataforma.`;
       await recordButtonOutcome(platform, buttonTitle, 'flow_not_found', note);
       console.warn(`⚠️ [${platform} Button] ${note}`);
-      return true;
+      return false;
     }
 
     await sendAutomationFollowUp(automation, platform, senderId, buttonTitle);
@@ -290,8 +290,9 @@ const processAutomationButtonClick = async (automationId, platform, senderId, bu
   } catch (error) {
     await recordButtonOutcome(platform, buttonTitle, 'error', `No se completó el seguimiento después del clic: ${error.message}`);
     console.error(`❌ [${platform} Button] Falló el seguimiento: ${error.message}`);
-    // This was a real flow button. Do not feed the button title to the general AI.
-    return true;
+    // Do not swallow the user's message when the flow could not be completed.
+    // Returning false lets the DM handler store it and fall back to the AI.
+    return false;
   }
 };
 
@@ -299,10 +300,33 @@ const processAutomationButtonClick = async (automationId, platform, senderId, bu
 export const handlePostbackEvent = async (messagingEvent, platform) => {
   const senderId = messagingEvent.sender?.id;
   const payload = messagingEvent.postback?.payload || '';
-  if (!senderId || !payload.startsWith('AUTO_FLOW:')) return false;
-
-  const automationId = payload.replace('AUTO_FLOW:', '').trim();
   const buttonTitle = messagingEvent.postback?.title || 'Ver más';
+
+  if (!senderId) {
+    await recordButtonOutcome(platform, buttonTitle, 'error', 'Meta envió un postback sin sender.id.');
+    console.warn(`⚠️ [${platform} Postback] Evento sin sender.id.`);
+    return false;
+  }
+
+  if (!payload.startsWith('AUTO_FLOW:')) {
+    await recordButtonOutcome(
+      platform,
+      buttonTitle,
+      'unrecognized',
+      `Se recibió un postback no asociado a un flujo (payload: ${String(payload).slice(0, 120) || '(vacío)'}).`
+    );
+    console.info(
+      `ℹ️ [${platform} Postback] Postback no reconocido; payload=${String(payload).slice(0, 120) || '(vacío)'}`
+    );
+    return true;
+  }
+
+  const automationId = payload.slice('AUTO_FLOW:'.length).trim();
+  const maskedSender = String(senderId).slice(-5);
+  console.info(
+    `🔘 [${platform} Postback] Clic recibido; flow=${automationId}, sender=…${maskedSender}, title=${buttonTitle}`
+  );
+  await recordButtonOutcome(platform, buttonTitle, 'received', `Clic recibido para el flujo ${automationId}.`);
   return processAutomationButtonClick(automationId, platform, senderId, buttonTitle);
 };
 
@@ -351,6 +375,6 @@ export const tryHandleButtonClickMessage = async (
   } catch (error) {
     await recordButtonOutcome(platform, msgText, 'error', `Error reconociendo el botón: ${error.message}`);
     console.error(`❌ [${platform} ButtonFallback] Error:`, error.message);
-    return true;
+    return false;
   }
 };
