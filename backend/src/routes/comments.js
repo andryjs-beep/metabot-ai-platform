@@ -13,7 +13,7 @@ import { Router } from 'express';
 import { body, query, validationResult } from 'express-validator';
 import Message from '../models/Message.js';
 import { generateAIResponse } from '../services/aiService.js';
-import { replyToInstagramComment, replyToFacebookComment } from '../services/metaApi.js';
+import { replyToInstagramComment, replyToFacebookComment, getPostPreview } from '../services/metaApi.js';
 
 const router = Router();
 
@@ -62,6 +62,37 @@ router.get(
   }
 );
 
+// ─── GET /:id/post-preview ────────────────────────────────────────────────────
+// Returns (and caches) the commented post's image/permalink/caption. Comments
+// received before the preview cache existed fetch it on first view.
+router.get('/:id/post-preview', async (req, res, next) => {
+  try {
+    const comment = await Message.findOne({ _id: req.params.id, ownerId: req.user.id });
+    if (!comment) return res.status(404).json({ success: false, error: 'Comment not found' });
+
+    if (!comment.postThumbnail && comment.postId) {
+      const preview = await getPostPreview(comment.platform, comment.postId);
+      if (preview.thumbnail) comment.postThumbnail = preview.thumbnail;
+      if (preview.permalink) comment.postPermalink = preview.permalink;
+      if (preview.caption) comment.postCaption = String(preview.caption).slice(0, 500);
+      if (preview.thumbnail || preview.permalink || preview.caption) {
+        await comment.save();
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        thumbnail: comment.postThumbnail || null,
+        permalink: comment.postPermalink || null,
+        caption: comment.postCaption || '',
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // ─── GET /:id ─────────────────────────────────────────────────────────────────
 router.get('/:id', async (req, res, next) => {
   try {
@@ -95,6 +126,7 @@ router.put(
       // Update DB
       comment.aiReply = message;
       comment.replyStatus = 'manual';
+      comment.replySource = 'human';
       comment.sentAt = new Date();
       await comment.save();
 

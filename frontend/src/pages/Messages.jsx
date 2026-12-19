@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Search,
@@ -125,6 +125,16 @@ export default function Messages() {
   const [localMessages, setLocalMessages] = useState({})
   const messagesEndRef = useRef(null)
   const prevLatestActivityRef = useRef(null)
+  const [searchParams] = useSearchParams()
+  const requestedConversationId = searchParams.get('conversation') || ''
+  const requestedPlatform = searchParams.get('platform') || 'instagram'
+
+  // Coming from the Comments page: open that person's chat directly.
+  useEffect(() => {
+    if (!requestedConversationId) return
+    setSelectedId(requestedConversationId)
+    setMobileShowChat(true)
+  }, [requestedConversationId])
 
   const { data: conversations } = useQuery({
     queryKey: ['conversations'],
@@ -182,7 +192,11 @@ export default function Messages() {
     }
     return matchesSearch && matchesPlatform && matchesCrm && matchesDate
   })
-  const selected = list.find((c) => (c._id || c.id) === selectedId) || list[0]
+  const selected =
+    list.find((c) => (c._id || c.id) === selectedId) ||
+    (selectedId && !['1', '2', '3', '4'].includes(selectedId)
+      ? { _id: selectedId, platform: requestedPlatform, userName: 'Chat', messages: [] }
+      : list[0])
   const activeId = selected?._id || selected?.id || selectedId
 
   const { data: activeConversation } = useQuery({

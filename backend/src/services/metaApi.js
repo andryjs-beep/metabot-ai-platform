@@ -332,6 +332,51 @@ export const getFacebookPosts = async (limit = 20) => {
   }));
 };
 
+// ─── Post Preview ────────────────────────────────────────────────────────────
+
+/**
+ * Fetch the preview (thumbnail, permalink, caption) of the post a comment was
+ * left on. Best-effort: returns an empty object when Meta rejects the lookup,
+ * so callers can always continue with the comment itself.
+ *
+ * @param {string} platform - 'instagram' | 'facebook'
+ * @param {string} postId   - Instagram media id or Facebook post id
+ */
+export const getPostPreview = async (platform, postId) => {
+  if (!postId) return {};
+  const timeoutMs = 6_000;
+
+  try {
+    if (platform === 'instagram') {
+      const data = await graphGet(
+        String(postId),
+        { fields: 'thumbnail_url,media_url,permalink,caption' },
+        null,
+        timeoutMs
+      );
+      return {
+        thumbnail: data.thumbnail_url || data.media_url || null,
+        permalink: data.permalink || null,
+        caption: data.caption || '',
+      };
+    }
+
+    const data = await graphGet(
+      String(postId),
+      { fields: 'full_picture,permalink_url,message' },
+      null,
+      timeoutMs
+    );
+    return {
+      thumbnail: data.full_picture || null,
+      permalink: data.permalink_url || null,
+      caption: data.message || '',
+    };
+  } catch {
+    return {};
+  }
+};
+
 // ─── User Info ─────────────────────────────────────────────────────────────────
 
 /**

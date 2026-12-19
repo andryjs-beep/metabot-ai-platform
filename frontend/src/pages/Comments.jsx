@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   RefreshCw,
@@ -10,6 +11,9 @@ import {
   Bot,
   Filter,
   Loader2,
+  MessageCircle,
+  Image as ImageIcon,
+  User as UserIcon,
 } from 'lucide-react'
 import { api } from '../api/client.js'
 import PlatformBadge from '../components/PlatformBadge.jsx'
@@ -30,6 +34,60 @@ const STATUS_COLORS = {
   failed: 'bg-red-100 text-red-700 dark:bg-red-900/20 dark:text-red-400',
 }
 
+const STATUS_LABELS = {
+  pending: 'Sin responder',
+  sent: 'Respondido por bot',
+  manual: 'Respondido por persona',
+  failed: 'Falló el envío',
+}
+
+// Shows the image of the post that was commented. New comments already carry
+// it; older ones are fetched (and cached) the first time the card is shown.
+function PostPreview({ comment }) {
+  const [preview, setPreview] = useState({
+    thumbnail: comment.postThumbnail || null,
+    permalink: comment.postPermalink || null,
+  })
+
+  useEffect(() => {
+    const id = comment._id
+    if (preview.thumbnail || !id || !/^[a-f0-9]{24}$/i.test(String(id))) return undefined
+    let cancelled = false
+    api
+      .get(`/comments/${id}/post-preview`)
+      .then((res) => {
+        if (!cancelled) setPreview(res.data?.data || {})
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comment._id])
+
+  const box =
+    'w-16 h-16 rounded-xl flex-shrink-0 overflow-hidden bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center'
+
+  if (preview.thumbnail) {
+    const img = (
+      <img src={preview.thumbnail} alt="Publicación comentada" className="w-full h-full object-cover" />
+    )
+    return preview.permalink ? (
+      <a href={preview.permalink} target="_blank" rel="noreferrer" className={box} title="Ver publicación">
+        {img}
+      </a>
+    ) : (
+      <div className={box}>{img}</div>
+    )
+  }
+
+  return (
+    <div className={box} title="Imagen de la publicación no disponible">
+      <ImageIcon size={18} className="text-gray-400" />
+    </div>
+  )
+}
+
 function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
   const commentId = comment._id || comment.id
   const username = comment.userName || comment.username || 'usuario'
@@ -42,8 +100,36 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
   const [editText, setEditText] = useState(comment.aiReply || '')
   const [generating, setGenerating] = useState(false)
   const [sending, setSending] = useState(false)
+  const [openingChat, setOpeningChat] = useState(false)
+  const [chatError, setChatError] = useState('')
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
   const displayReply = suggestedReply || comment.aiReply
+
+  // Jump to the Messages inbox with this person's chat selected. The backend
+  // finds or creates the conversation so it also works if they never wrote.
+  const openChat = async () => {
+    if (!comment.userId) return
+    setOpeningChat(true)
+    setChatError('')
+    try {
+      const res = await api.post('/messages/conversations/resolve', {
+        platform: comment.platform,
+        userId: comment.userId,
+        userName: comment.userName || comment.username || '',
+      })
+      const conversationId = res.data?.data?._id
+      await queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      navigate(conversationId ? `/messages?conversation=${conversationId}&platform=${comment.platform}` : '/messages')
+    } catch (error) {
+      setChatError(
+        error?.response?.data?.error || 'No se pudo abrir el chat. Intenta de nuevo.'
+      )
+    } finally {
+      setOpeningChat(false)
+    }
+  }
 
   const handleGenerate = async () => {
     setGenerating(true)
@@ -81,7 +167,7 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
               </span>
               <PlatformBadge platform={comment.platform} />
               <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_COLORS[status] || STATUS_COLORS.pending}`}>
-                {status}
+                {STATUS_LABELS[status] || status}
               </span>
             </div>
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
@@ -91,13 +177,32 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
         </div>
       </div>
 
-      {/* Comment text */}
-      <div className="bg-gray-50 dark:bg-gray-800 rounded-xl px-4 py-3">
-        <p className="text-sm text-gray-800 dark:text-gray-200">"{text}"</p>
+      {/* Comment text + image of the commented post */}
+      <div className="flex items-start gap-3">
+        <PostPreview comment={comment} />
+        <div className="flex-1 min-w-0 bg-gray-50 dark:bg-gray-800 rounded-xl px-4 py-3">
+          <p className="text-sm text-gray-800 dark:text-gray-200">"{text}"</p>
+        </div>
       </div>
 
-      {/* AI Reply section */}
-      {displayReply && (
+      {/* Reply already sent: show who replied (bot or a person) and what */}
+      {comment.aiReply && (status === 'sent' || status === 'manual') && (
+        <div className="rounded-xl border border-green-100 dark:border-green-900/60 bg-green-50 dark:bg-green-900/10 px-4 py-3 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-green-700 dark:text-green-300">
+            {status === 'manual' ? <UserIcon size={12} /> : <Bot size={12} />}
+            {status === 'manual' ? 'Respondido por una persona' : 'Respondido por el bot'}
+            {comment.sentAt && (
+              <span className="font-normal text-green-600/80 dark:text-green-400/70">
+                · {new Date(comment.sentAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-gray-800 dark:text-gray-200">{comment.aiReply}</p>
+        </div>
+      )}
+
+      {/* AI Reply section (only while there is no sent reply yet) */}
+      {displayReply && (status === 'pending' || status === 'failed') && (
         <div>
           <button
             onClick={() => setExpanded((e) => !e)}
@@ -138,7 +243,7 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
             Generate AI Reply
           </button>
         )}
-        {displayReply && status === 'pending' && (
+        {displayReply && (status === 'pending' || status === 'failed') && (
           <>
             <button
               onClick={handleSend}
@@ -166,6 +271,16 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
             )}
           </>
         )}
+        {comment.userId && (
+          <button
+            onClick={openChat}
+            disabled={openingChat}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-50 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400 text-xs font-medium hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors disabled:opacity-50"
+          >
+            {openingChat ? <Loader2 size={12} className="animate-spin" /> : <MessageCircle size={12} />}
+            Abrir chat
+          </button>
+        )}
         <button
           onClick={() => onIgnore(commentId)}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 text-xs font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors ml-auto"
@@ -174,6 +289,9 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
           Ignore
         </button>
       </div>
+      {chatError && (
+        <p className="text-xs text-red-600 dark:text-red-400">{chatError}</p>
+      )}
     </div>
   )
 }

@@ -24,6 +24,7 @@ import {
   replyToInstagramComment,
   sendInstagramDM,
   getUserInfo,
+  getPostPreview,
 } from './metaApi.js';
 
 // Keywords that signal the user is asking about the product catalog
@@ -59,6 +60,25 @@ const isOwnInstagramAccount = (id, config) => {
       value === String(config.metaInstagramAccountId)) ||
       (config?.metaPageId && value === String(config.metaPageId))
   );
+};
+
+/**
+ * Cache the commented post's preview (image, permalink, caption) on the saved
+ * comment in the background. It never blocks the webhook reply: if Meta
+ * rejects the lookup the comment is processed exactly as before.
+ */
+const attachPostPreview = (messageDocId, platform, postId) => {
+  if (!messageDocId || !postId) return;
+  getPostPreview(platform, postId)
+    .then((preview) => {
+      const updates = {};
+      if (preview?.thumbnail) updates.postThumbnail = preview.thumbnail;
+      if (preview?.permalink) updates.postPermalink = preview.permalink;
+      if (preview?.caption) updates.postCaption = String(preview.caption).slice(0, 500);
+      if (Object.keys(updates).length === 0) return null;
+      return Message.updateOne({ _id: messageDocId }, { $set: updates });
+    })
+    .catch(() => {});
 };
 
 /**
@@ -145,6 +165,9 @@ export const handleIncomingComment = async (webhookData) => {
     // If this was already processed, skip
     if (savedMsg.replyStatus !== 'pending') return;
 
+    // Cache the post preview for the Comments page (best-effort, background).
+    attachPostPreview(savedMsg._id, 'instagram', postId);
+
     // Resolve the flow that owns this comment: exact post flow first, then the
     // account-wide default flow (or the only active flow) so ads, dark posts
     // and newly published posts without their own flow keep working.
@@ -206,6 +229,7 @@ export const handleIncomingComment = async (webhookData) => {
           await Message.findByIdAndUpdate(savedMsg._id, {
             aiReply: commentReplyText,
             replyStatus: 'sent',
+            replySource: 'bot',
             sentAt: new Date(),
           });
         }
@@ -276,6 +300,7 @@ export const handleIncomingComment = async (webhookData) => {
     await Message.findByIdAndUpdate(savedMsg._id, {
       aiReply: cleanReply,
       replyStatus: 'sent',
+      replySource: 'bot',
       sentAt: new Date(),
     });
 

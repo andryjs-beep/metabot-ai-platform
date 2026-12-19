@@ -41,6 +41,21 @@ const messageSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Cached post preview so the Comments page can show which post was
+    // commented (fetched best-effort from Meta, never blocks the webhook).
+    postThumbnail: {
+      type: String,
+      default: null,
+    },
+    postPermalink: {
+      type: String,
+      default: null,
+    },
+    postCaption: {
+      type: String,
+      default: '',
+    },
+
     // The sender's Meta user ID
     userId: {
       type: String,
@@ -78,6 +93,13 @@ const messageSchema = new mongoose.Schema(
       enum: ['pending', 'sent', 'failed', 'manual'],
       default: 'pending',
       index: true,
+    },
+
+    // Who produced the reply: the automation/bot or a person from the dashboard
+    replySource: {
+      type: String,
+      enum: ['', 'bot', 'human'],
+      default: '',
     },
 
     // When the reply was actually sent to Meta

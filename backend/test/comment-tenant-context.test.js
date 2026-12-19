@@ -17,7 +17,7 @@ import {
   verifyMetaSignature,
 } from '../src/routes/webhooks.js';
 import { tryHandleButtonClickMessage } from '../src/services/automationService.js';
-import { buildButtonMessagePayload, selectInstagramButtonEndpointId } from '../src/services/metaApi.js';
+import { buildButtonMessagePayload, selectInstagramButtonEndpointId, getPostPreview } from '../src/services/metaApi.js';
 import { isMetaWebhookRequest } from '../src/utils/webhookRequest.js';
 import { formatMetaGraphError, normalizeMetaGraphError } from '../src/utils/metaGraphError.js';
 
@@ -138,6 +138,19 @@ test('Facebook comment handler resolves tenant config before checking the sender
 test('Venezuela WhatsApp phone is normalized for wa.me links', () => {
   assert.equal(normalizeWhatsAppNumber('+58 0414 1673478'), '584141673478');
   assert.equal(normalizeWhatsAppNumber('584141673478'), '584141673478');
+});
+
+test('post preview returns an empty object instead of failing without a token', async () => {
+  const original = BotConfig.getForUser;
+  BotConfig.getForUser = async (ownerId) => ({ ownerId, metaPageAccessToken: '' });
+  try {
+    const preview = await runWithTenant({ ownerId: 'tenant-preview-test' }, () =>
+      getPostPreview('instagram', 'post-without-token')
+    );
+    assert.deepEqual(preview, {});
+  } finally {
+    BotConfig.getForUser = original;
+  }
 });
 
 test('Instagram postback dedupe uses click identity rather than original button message mid', () => {

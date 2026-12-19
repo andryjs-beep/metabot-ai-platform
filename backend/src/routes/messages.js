@@ -94,6 +94,46 @@ router.get('/conversations/:id', async (req, res, next) => {
   }
 });
 
+// ─── POST /conversations/resolve — Find or create a chat for a meta user ─────
+// Used by the Comments page to jump into the DM thread of the person who
+// commented, even if they never wrote a DM before.
+router.post(
+  '/conversations/resolve',
+  [
+    body('platform')
+      .isIn(['instagram', 'facebook'])
+      .withMessage('platform debe ser instagram o facebook'),
+    body('userId').trim().notEmpty().withMessage('userId es requerido'),
+    body('userName').optional().isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const platform = req.body.platform;
+      const userId = String(req.body.userId).trim();
+      const userName = String(req.body.userName || '').trim();
+
+      const conversation = await Conversation.findOneAndUpdate(
+        { ownerId: req.user.id, platform, userId },
+        {
+          $setOnInsert: {
+            ownerId: req.user.id,
+            platform,
+            userId,
+            userName: userName || 'Usuario',
+          },
+          $set: { isOpen: true },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+
+      res.json({ success: true, data: conversation });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // ─── POST /conversations/:id/reply — Manual Reply ─────────────────────────────
 router.post(
   '/conversations/:id/reply',
