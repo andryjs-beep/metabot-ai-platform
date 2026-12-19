@@ -4,6 +4,7 @@ import Dashboard from './pages/Dashboard.jsx'
 import Automations from './pages/Automations.jsx'
 import Comments from './pages/Comments.jsx'
 import Messages from './pages/Messages.jsx'
+import WhatsAppHub from './pages/WhatsAppHub.jsx'
 import Catalog from './pages/Catalog.jsx'
 import CrmCustomers from './pages/CrmCustomers.jsx'
 import Orders from './pages/Orders.jsx'
@@ -84,6 +85,7 @@ export default function App() {
           <Route path="/automations" element={<Automations />} />
           <Route path="/comments" element={<Comments />} />
           <Route path="/messages" element={<Messages />} />
+          <Route path="/whatsapp" element={<WhatsAppHub />} />
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/crm" element={<CrmCustomers />} />
           <Route path="/orders" element={<Orders />} />

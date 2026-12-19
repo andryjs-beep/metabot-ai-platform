@@ -191,6 +191,12 @@ const botConfigSchema = new mongoose.Schema(
     // Meta credentials stored in DB (page access token, etc.)
     metaUserAccessToken: { type: String, default: '' },
     metaPageAccessToken: { type: String, default: '' },
+    // WhatsApp Business Cloud API credentials
+    whatsappPhoneNumberId: { type: String, default: '' },
+    whatsappBusinessAccountId: { type: String, default: '' },
+    whatsappAccessToken: { type: String, default: '' },
+    whatsappDisplayPhone: { type: String, default: '' },
+    whatsappAutoReply: { type: Boolean, default: true },
     metaInstagramAccountId: { type: String, default: '' },
     metaInstagramUsername: { type: String, default: '' },
     metaPageId: { type: String, default: '' },

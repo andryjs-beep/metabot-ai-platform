@@ -181,6 +181,11 @@ router.put(
     body('aiResponseLength').optional().isIn(['muy_corto', 'corto', 'detallado']),
     body('aiUseEmojis').optional().isIn(['no', 'pocos', 'si']),
     body('aiDataCollectionStyle').optional().isIn(['gradual', 'all_at_once']),
+    body('whatsappPhoneNumberId').optional().isString(),
+    body('whatsappBusinessAccountId').optional().isString(),
+    body('whatsappAccessToken').optional().isString(),
+    body('whatsappDisplayPhone').optional().isString(),
+    body('whatsappAutoReply').optional().isBoolean(),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
     body('exchangeRateBs').optional().isFloat({ min: 0 }),
@@ -197,7 +202,11 @@ router.put(
         'language', 'aiAgentName', 'aiTone', 'aiTreatment', 'aiResponseLength',
         'aiUseEmojis', 'aiDataCollectionStyle', 'businessName', 'businessInfo',
         'exchangeRateBs', 'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
+        'whatsappPhoneNumberId', 'whatsappBusinessAccountId', 'whatsappDisplayPhone', 'whatsappAutoReply',
       ];
+      if (typeof req.body.whatsappAccessToken === 'string' && req.body.whatsappAccessToken.trim()) {
+        updates.whatsappAccessToken = req.body.whatsappAccessToken.trim();
+      }
 
       const updates = {};
       for (const field of allowedFields) {

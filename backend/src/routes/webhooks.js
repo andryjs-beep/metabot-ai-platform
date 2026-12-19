@@ -19,6 +19,7 @@ import {
   handleIncomingDM as handleFBDM,
 } from '../services/facebookService.js';
 import { handlePostbackEvent } from '../services/automationService.js';
+import { handleIncomingWhatsAppWebhook } from '../services/whatsappService.js';
 
 const router = Router();
 
@@ -646,8 +647,16 @@ const processWebhookEvent = async (body) => {
     }
     console.log(`📩 Webhook received: object=${body.object}, entries=${body.entry?.length || 0}`);
 
-    if (!['instagram', 'page'].includes(body.object)) {
+    if (!['instagram', 'page', 'whatsapp_business_account'].includes(body.object)) {
       console.warn(`⚠️ Unsupported Meta webhook object=${body.object}; no handler is registered.`);
+      return;
+    }
+
+    // ── WhatsApp Business Cloud API ──────────────────────────────────────────
+    if (body.object === 'whatsapp_business_account') {
+      for (const entry of body.entry || []) {
+        await handleIncomingWhatsAppWebhook(entry);
+      }
       return;
     }
 

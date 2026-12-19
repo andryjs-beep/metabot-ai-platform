@@ -7,6 +7,7 @@
 import Conversation from '../models/Conversation.js';
 import BotConfig from '../models/BotConfig.js';
 import { sendInstagramDM, sendFacebookDM } from './metaApi.js';
+import { sendWhatsAppMessage } from './whatsappService.js';
 import { runWithTenant } from '../utils/tenantContext.js';
 
 export const WINDOW_24H_MS = 24 * 60 * 60 * 1000;
@@ -91,7 +92,7 @@ export async function processRemarketingAndWindow() {
         remarketingSent: { $ne: true },
         aiPaused: { $ne: true },
         crmStatus: { $nin: ['paid', 'closed'] },
-        platform: { $in: ['instagram', 'facebook'] },
+        platform: { $in: ['instagram', 'facebook', 'whatsapp'] },
         lastUserInteractionAt: {
           $lte: minElapsedCutoff,
           $gt: maxElapsedCutoff,
@@ -105,7 +106,9 @@ export async function processRemarketingAndWindow() {
 
         try {
           await runWithTenant({ ownerId: config.ownerId, config }, async () => {
-            if (conv.platform === 'instagram') {
+            if (conv.platform === 'whatsapp') {
+              await sendWhatsAppMessage(conv.userId, config.remarketingMessage);
+            } else if (conv.platform === 'instagram') {
               await sendInstagramDM(conv.userId, config.remarketingMessage);
             } else if (conv.platform === 'facebook') {
               await sendFacebookDM(conv.userId, config.remarketingMessage);

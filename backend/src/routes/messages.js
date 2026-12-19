@@ -17,6 +17,7 @@ import BotConfig from '../models/BotConfig.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from '../services/aiService.js';
 import { sendInstagramDM, sendFacebookDM } from '../services/metaApi.js';
+import { sendWhatsAppMessage } from '../services/whatsappService.js';
 import { isWithin24hWindow, getWindowStatus } from '../services/remarketingService.js';
 
 const router = Router();
@@ -41,6 +42,9 @@ const sendReply = async (conversation, text) => {
     const err = new Error('La ventana de 24 horas de Meta ha expirado. No se puede enviar el mensaje hasta que el usuario vuelva a interactuar.');
     err.status = 400;
     throw err;
+  }
+  if (conversation.platform === 'whatsapp') {
+    return sendWhatsAppMessage(conversation.userId, text);
   }
   if (conversation.platform === 'instagram') {
     return sendInstagramDM(conversation.userId, text);
