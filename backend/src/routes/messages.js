@@ -393,4 +393,81 @@ router.delete('/quick-replies/:replyId', async (req, res, next) => {
   }
 });
 
+// ─── Custom Labels (user-defined, none pre-created) ───────────────────────────
+router.get('/labels', async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    res.json({ success: true, data: config.customLabels || [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post(
+  '/labels',
+  [
+    body('name').trim().notEmpty().withMessage('El nombre de la etiqueta es requerido'),
+    body('color').optional().isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const config = await BotConfig.getForUser(req.user.id);
+      const name = req.body.name.trim();
+      const exists = (config.customLabels || []).some(
+        (l) => l.name.toLowerCase() === name.toLowerCase()
+      );
+      if (exists) {
+        return res.status(409).json({ success: false, error: 'Esa etiqueta ya existe.' });
+      }
+      config.customLabels.push({
+        name,
+        color: req.body.color || '#7c3aed',
+      });
+      await config.save();
+      res.status(201).json({ success: true, data: config.customLabels });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.delete('/labels/:labelId', async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    config.customLabels = (config.customLabels || []).filter(
+      (l) => String(l._id) !== String(req.params.labelId)
+    );
+    await config.save();
+    res.json({ success: true, data: config.customLabels });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put(
+  '/conversations/:id/labels',
+  [body('labels').isArray().withMessage('labels debe ser un arreglo')],
+  validate,
+  async (req, res, next) => {
+    try {
+      const labels = req.body.labels.map((l) => String(l).trim()).filter(Boolean);
+      const conversation = await Conversation.findOneAndUpdate(
+        { _id: req.params.id, ownerId: req.user.id },
+        { $set: { labels } },
+        { new: true }
+      ).lean();
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
+      res.json({
+        success: true,
+        data: { ...conversation, windowStatus: getWindowStatus(conversation) },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 export default router;

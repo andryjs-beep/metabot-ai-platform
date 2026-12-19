@@ -128,6 +128,20 @@ const botConfigSchema = new mongoose.Schema(
       default: [],
     },
 
+    // User-defined custom labels (no pre-created labels)
+    customLabels: {
+      type: [
+        new mongoose.Schema(
+          {
+            name: { type: String, required: true, trim: true },
+            color: { type: String, default: '#7c3aed' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
+
     // AI API usage & quota/balance alert tracking
     aiUsage: {
       geminiInputTokens: { type: Number, default: 0 },

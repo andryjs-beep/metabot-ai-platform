@@ -92,6 +92,10 @@ const conversationSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    labels: {
+      type: [String],
+      default: [],
+    },
 
     // Meta 24-hour messaging window tracking (updated ONLY on incoming user interaction)
     lastUserInteractionAt: {

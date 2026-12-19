@@ -127,6 +127,9 @@ export default function Messages() {
   const [newQuickTitle, setNewQuickTitle] = useState('')
   const [newQuickText, setNewQuickText] = useState('')
   const [expiringOnly, setExpiringOnly] = useState(false)
+  const [showOrderPanel, setShowOrderPanel] = useState(false)
+  const [newLabelName, setNewLabelName] = useState('')
+  const [newLabelColor, setNewLabelColor] = useState('#7c3aed')
   const [localMessages, setLocalMessages] = useState({})
   const messagesEndRef = useRef(null)
   const prevLatestActivityRef = useRef(null)
@@ -180,6 +183,11 @@ export default function Messages() {
   const { data: quickReplies = [] } = useQuery({
     queryKey: ['quick-replies'],
     queryFn: () => api.get('/messages/quick-replies').then((r) => r.data?.data ?? []),
+  })
+
+  const { data: customLabels = [] } = useQuery({
+    queryKey: ['custom-labels'],
+    queryFn: () => api.get('/messages/labels').then((r) => r.data?.data ?? []),
   })
 
   const list = Array.isArray(conversations) ? conversations : DEMO_CONVERSATIONS
@@ -568,6 +576,17 @@ export default function Messages() {
                     </>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowOrderPanel((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                    showOrderPanel
+                      ? 'bg-purple-600 text-white border-purple-600'
+                      : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  📋 Pedido
+                </button>
               </div>
             )}
           </div>
@@ -694,6 +713,143 @@ export default function Messages() {
           <p className="text-sm">Select a conversation to start</p>
         </div>
       )}
+
+      {/* Right contextual panel: Order summary & Custom Labels */}
+      {selected && showOrderPanel && !['1', '2', '3', '4'].includes(activeId) && (() => {
+        const lead = activeConversation?.metadata?.leadForm || {}
+        const convLabels = activeConversation?.labels || selected?.labels || []
+        const toggleLabel = async (labelName) => {
+          const next = convLabels.includes(labelName)
+            ? convLabels.filter((l) => l !== labelName)
+            : [...convLabels, labelName]
+          await api.put(`/messages/conversations/${activeId}/labels`, { labels: next })
+          await refreshConversation(activeId)
+        }
+        return (
+          <aside className="hidden lg:flex w-80 flex-col bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-800 overflow-y-auto p-4 space-y-5 flex-shrink-0">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">El Pedido &amp; Etiquetas</h3>
+              <button
+                type="button"
+                onClick={() => setShowOrderPanel(false)}
+                className="text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* LeadForm / Order Data */}
+            <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2 text-xs">
+              <p className="font-bold text-gray-800 dark:text-gray-100">Datos detectados por la IA</p>
+              {[
+                ['Producto', lead.productName],
+                ['Nombre', lead.name],
+                ['Teléfono', lead.phone],
+                ['Cédula', lead.cedula],
+                ['Ciudad', lead.city],
+                ['Tipo envío', lead.deliveryScope === 'local' ? 'Local' : lead.deliveryScope === 'national' ? 'Nacional' : ''],
+                ['Transportadora', lead.carrier],
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-2">
+                  <span className="text-gray-500 dark:text-gray-400">{label}:</span>
+                  <span className="font-semibold text-gray-900 dark:text-white text-right">
+                    {value || <span className="text-gray-400 font-normal">Pendiente</span>}
+                  </span>
+                </div>
+              ))}
+              {lead.mapsUrl && (
+                <div className="pt-1 border-t border-gray-200 dark:border-gray-700">
+                  <a
+                    href={lead.mapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-purple-600 dark:text-purple-400 font-semibold underline break-all"
+                  >
+                    📍 Ver Pin de Google Maps
+                  </a>
+                </div>
+              )}
+              {lead.orderCreated && (
+                <p className="pt-1 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  ✅ Pedido creado en /orders
+                </p>
+              )}
+            </div>
+
+            {/* Custom Labels (user-defined) */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold text-gray-800 dark:text-gray-100">Etiquetas del chat</p>
+              <div className="flex flex-wrap gap-1.5">
+                {customLabels.length === 0 && (
+                  <p className="text-[11px] text-gray-400">
+                    Aún no has creado etiquetas. Crea la tuya abajo.
+                  </p>
+                )}
+                {customLabels.map((lbl) => {
+                  const active = convLabels.includes(lbl.name)
+                  return (
+                    <div key={lbl._id} className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleLabel(lbl.name)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${
+                          active ? 'text-white border-transparent' : 'bg-transparent text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-700'
+                        }`}
+                        style={active ? { backgroundColor: lbl.color || '#7c3aed' } : undefined}
+                      >
+                        {lbl.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.delete(`/messages/labels/${lbl._id}`)
+                          queryClient.invalidateQueries({ queryKey: ['custom-labels'] })
+                        }}
+                        className="text-[10px] text-gray-400 hover:text-red-500 px-0.5"
+                        title="Eliminar etiqueta"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5 pt-2 border-t border-gray-100 dark:border-gray-800">
+                <input
+                  type="color"
+                  value={newLabelColor}
+                  onChange={(e) => setNewLabelColor(e.target.value)}
+                  className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                  title="Color"
+                />
+                <input
+                  type="text"
+                  value={newLabelName}
+                  onChange={(e) => setNewLabelName(e.target.value)}
+                  placeholder="Nueva etiqueta..."
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={!newLabelName.trim()}
+                  onClick={async () => {
+                    await api.post('/messages/labels', {
+                      name: newLabelName.trim(),
+                      color: newLabelColor,
+                    })
+                    setNewLabelName('')
+                    queryClient.invalidateQueries({ queryKey: ['custom-labels'] })
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-40"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          </aside>
+        )
+      })()}
 
       {/* Catalog modal */}
       {showCatalog && (
