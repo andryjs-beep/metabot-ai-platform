@@ -164,17 +164,19 @@ Ejemplo de `incident.created`:
 
 ## 3. Estado en MetaBot
 
-Implementado en el backend:
+Implementado, publicado y conectado en producción (19 dic 2026):
 
+- Backend desplegado en Render (`https://metabot-ai-platform.onrender.com`, commit `694b2ed`).
+- Webhook **«MetaBot AI»** (ID 783) creado y activo en `https://app.dropanas.com/integraciones/webhooks`: Bridge **General**, los 16 eventos y la URL secreta del negocio. El **Webhook Secret** está guardado en `BotConfig.dropanasWebhookSecret` (`secretConfigured: true`) y no se expone por la API ni en la documentación.
 - `POST /api/webhooks/dropanas/:token`: URL secreta por negocio (token de 48 hex en `BotConfig.dropanasWebhookToken`). Resuelve el tenant, verifica `X-DroPanas-Signature` cuando el negocio tiene secreto guardado, deduplica por `X-DroPanas-Delivery` y guarda el evento crudo en `WebhookEvent` con `event`, `eventId`, `accountId`, `signatureStatus`, `payload`. Responde `200` también a eventos desconocidos. No tiene rate limit.
 - `GET /api/integrations/dropanas`: devuelve `webhookUrl`, los 16 eventos y `secretConfigured`.
 - `POST /api/integrations/dropanas/rotate`: reemplaza el token de la URL.
 - `PUT /api/integrations/dropanas/secret`: guarda el Webhook Secret (no se devuelve nunca).
 - `GET /api/integrations/dropanas/events`: lista los últimos eventos recibidos del negocio.
 - Si un negocio aún no guardó el secreto, el evento se acepta y se marca `signatureStatus: 'sin-secreto'`; cuando el secreto está guardado, una firma inválida o ausente responde `401` y no se guarda nada.
+- Prueba de extremo a extremo en producción: entrega firmada válida → `200` y evento guardado con `signatureStatus: 'validada'`; firma inválida → `401` y no se guarda. La prueba dejó un evento sintético (`eventId: 'dlv-metabot-selftest-1797700539696'`, `accountId: '999001'`, `orderId: 990001`) que debe ignorarse o limpiarse antes de activar el procesamiento.
 
 Pendiente:
 
 1. Mapear cada evento a pedidos, clientes y productos de MetaBot (por ahora solo se almacena el evento crudo; no modifica datos del CRM).
 2. Cliente API de Drop Panas (crear orden, cotizar envío, tracking, novedades). Requiere una API key visible; las del panel están hasheadas, así que hay que regenerarlas para copiarlas.
-3. Desplegar el backend, crear el webhook en el panel con la URL generada, pegar el secreto y enviar el webhook de prueba.
