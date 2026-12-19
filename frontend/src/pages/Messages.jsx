@@ -122,6 +122,11 @@ export default function Messages() {
   const [suggesting, setSuggesting] = useState(false)
   const [sending, setSending] = useState(false)
   const [showCatalog, setShowCatalog] = useState(false)
+  const [composerMode, setComposerMode] = useState('message') // 'message' | 'note'
+  const [showQuickReplies, setShowQuickReplies] = useState(false)
+  const [newQuickTitle, setNewQuickTitle] = useState('')
+  const [newQuickText, setNewQuickText] = useState('')
+  const [expiringOnly, setExpiringOnly] = useState(false)
   const [localMessages, setLocalMessages] = useState({})
   const messagesEndRef = useRef(null)
   const prevLatestActivityRef = useRef(null)
@@ -172,6 +177,11 @@ export default function Messages() {
     placeholderData: DEMO_PRODUCTS,
   })
 
+  const { data: quickReplies = [] } = useQuery({
+    queryKey: ['quick-replies'],
+    queryFn: () => api.get('/messages/quick-replies').then((r) => r.data?.data ?? []),
+  })
+
   const list = Array.isArray(conversations) ? conversations : DEMO_CONVERSATIONS
   const productsList = Array.isArray(catalogData) ? catalogData : DEMO_PRODUCTS
   const filtered = list.filter((c) => {
@@ -211,7 +221,7 @@ export default function Messages() {
   const rawMessages = localMessages[activeId] || activeConversation?.messages || selected?.messages || []
   const messages = rawMessages.map((m, idx) => ({
     id: m._id || m.id || `msg_${idx}`,
-    from: m.from || (m.role === 'assistant' ? 'bot' : 'user'),
+    from: m.from || (m.role === 'note' ? 'note' : m.role === 'assistant' ? 'bot' : 'user'),
     text: m.text || m.content || '',
     time: m.time || (m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''),
   }))
@@ -260,7 +270,11 @@ export default function Messages() {
     setInputText('')
     setSending(true)
     try {
-      await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
+      if (composerMode === 'note') {
+        await api.post(`/messages/conversations/${activeId}/notes`, { text })
+      } else {
+        await api.post(`/messages/conversations/${activeId}/reply`, { message: text })
+      }
       clearLocalMessagesFor(activeId)
       await refreshConversation(activeId)
     } catch (error) {
@@ -486,9 +500,33 @@ export default function Messages() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-gray-900 dark:text-white truncate">{selected.userName}</p>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <PlatformBadge platform={selected.platform} />
-                <span className="text-xs text-green-500 font-medium">● Online</span>
+                {(() => {
+                  const ws = activeConversation?.windowStatus || selected?.windowStatus
+                  if (!ws) return <span className="text-xs text-green-500 font-medium">● Online</span>
+                  if (!ws.isWindowOpen) {
+                    return (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 font-semibold">
+                        Ventana cerrada (&gt;24h)
+                      </span>
+                    )
+                  }
+                  const hrs = Math.floor((ws.remainingMs || 0) / (60 * 60 * 1000))
+                  const mins = Math.floor(((ws.remainingMs || 0) % (60 * 60 * 1000)) / 60000)
+                  const isSoon = hrs < 4
+                  return (
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                        isSoon
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                      }`}
+                    >
+                      Ventana: {hrs > 0 ? `${hrs}h` : `${mins}m`}
+                    </span>
+                  )
+                })()}
               </div>
             </div>
             {!['1', '2', '3', '4'].includes(activeId) && (
@@ -536,7 +574,19 @@ export default function Messages() {
 
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
-            {messages.map((msg) => (
+            {messages.map((msg) => {
+              if (msg.from === 'note') {
+                return (
+                  <div key={msg.id} className="flex justify-center">
+                    <div className="max-w-md w-full px-4 py-2 rounded-xl text-xs bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200">
+                      <span className="font-bold uppercase tracking-wide text-[10px] mr-2">📝 Nota interna</span>
+                      <span className="whitespace-pre-wrap">{msg.text}</span>
+                      <span className="ml-2 text-[10px] opacity-70">{msg.time}</span>
+                    </div>
+                  </div>
+                )
+              }
+              return (
               <div key={msg.id} className={`flex ${msg.from === 'bot' ? 'justify-end' : 'justify-start'}`}>
                 <div
                   className={`max-w-sm px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
@@ -551,7 +601,8 @@ export default function Messages() {
                   </p>
                 </div>
               </div>
-            ))}
+              )
+            })}
             <div ref={messagesEndRef} />
           </div>
 
@@ -562,7 +613,38 @@ export default function Messages() {
                 {messageError}
               </p>
             )}
-            <div className="flex gap-2 mb-3">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <div className="inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('message')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    composerMode === 'message'
+                      ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                >
+                  Mensaje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('note')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    composerMode === 'note'
+                      ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 shadow-sm'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                >
+                  📝 Nota interna
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuickReplies(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-xs font-medium hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+              >
+                / Respuestas rápidas
+              </button>
               <button
                 onClick={handleSuggest}
                 disabled={suggesting}
@@ -584,9 +666,17 @@ export default function Messages() {
                 value={inputText}
                 onChange={(e) => { setInputText(e.target.value); setMessageError('') }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
-                placeholder="Type a message… (Enter to send)"
+                placeholder={
+                  composerMode === 'note'
+                    ? 'Escribe una nota interna para tu equipo (no se envía al cliente)...'
+                    : 'Escribe un mensaje... (Enter para enviar)'
+                }
                 rows={2}
-                className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className={`flex-1 px-4 py-2.5 rounded-xl border text-sm text-gray-900 dark:text-white placeholder-gray-400 resize-none focus:outline-none focus:ring-2 ${
+                  composerMode === 'note'
+                    ? 'border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20 focus:ring-amber-500'
+                    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 focus:ring-purple-500'
+                }`}
               />
               <button
                 onClick={handleSend}
@@ -631,6 +721,92 @@ export default function Messages() {
                 </button>
               </div>
             ))}
+          </div>
+        </Modal>
+      )}
+      {/* Quick Replies modal */}
+      {showQuickReplies && (
+        <Modal title="Respuestas rápidas (/)" onClose={() => setShowQuickReplies(false)}>
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 space-y-2">
+              <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Nueva respuesta rápida (variables: {'{{nombre}}'}, {'{{pedido}}'})
+              </p>
+              <input
+                type="text"
+                value={newQuickTitle}
+                onChange={(e) => setNewQuickTitle(e.target.value)}
+                placeholder="Título (ej: Saludo inicial)"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+              />
+              <textarea
+                rows={2}
+                value={newQuickText}
+                onChange={(e) => setNewQuickText(e.target.value)}
+                placeholder="Ej: ¡Hola {{nombre}}! Con gusto te ayudo con tu pedido..."
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+              />
+              <button
+                type="button"
+                disabled={!newQuickTitle.trim() || !newQuickText.trim()}
+                onClick={async () => {
+                  await api.post('/messages/quick-replies', {
+                    title: newQuickTitle.trim(),
+                    text: newQuickText.trim(),
+                  })
+                  setNewQuickTitle('')
+                  setNewQuickText('')
+                  queryClient.invalidateQueries({ queryKey: ['quick-replies'] })
+                }}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50"
+              >
+                + Guardar respuesta rápida
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {quickReplies.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-4">
+                  Aún no tienes respuestas rápidas guardadas.
+                </p>
+              ) : (
+                quickReplies.map((qr) => (
+                  <div
+                    key={qr._id}
+                    className="flex items-start justify-between gap-2 p-3 rounded-xl border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nombre = selected?.userName || 'cliente'
+                        const pedido = activeConversation?.metadata?.leadForm?.productName || 'tu pedido'
+                        const resolved = qr.text
+                          .replace(/\{\{nombre\}\}/gi, nombre)
+                          .replace(/\{\{pedido\}\}/gi, pedido)
+                        setInputText(resolved)
+                        setShowQuickReplies(false)
+                      }}
+                      className="text-left flex-1 min-w-0"
+                    >
+                      <p className="text-xs font-bold text-gray-900 dark:text-white">{qr.title}</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-0.5">
+                        {qr.text}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.delete(`/messages/quick-replies/${qr._id}`)
+                        queryClient.invalidateQueries({ queryKey: ['quick-replies'] })
+                      }}
+                      className="text-xs text-red-500 hover:text-red-700 px-1.5 py-0.5"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </Modal>
       )}

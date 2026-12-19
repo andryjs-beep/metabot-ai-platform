@@ -13,10 +13,11 @@
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import Conversation from '../models/Conversation.js';
+import BotConfig from '../models/BotConfig.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from '../services/aiService.js';
 import { sendInstagramDM, sendFacebookDM } from '../services/metaApi.js';
-import { isWithin24hWindow } from '../services/remarketingService.js';
+import { isWithin24hWindow, getWindowStatus } from '../services/remarketingService.js';
 
 const router = Router();
 
@@ -68,9 +69,14 @@ router.get('/conversations', async (req, res, next) => {
       Conversation.countDocuments(filter),
     ]);
 
+    const enriched = conversations.map((c) => ({
+      ...c,
+      windowStatus: getWindowStatus(c),
+    }));
+
     res.json({
       success: true,
-      data: conversations,
+      data: enriched,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     });
   } catch (error) {
@@ -88,7 +94,10 @@ router.get('/conversations/:id', async (req, res, next) => {
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
-    res.json({ success: true, data: conversation });
+    res.json({
+      success: true,
+      data: { ...conversation, windowStatus: getWindowStatus(conversation) },
+    });
   } catch (error) {
     next(error);
   }
@@ -302,6 +311,83 @@ router.delete('/conversations/:id', async (req, res, next) => {
     conversation.isOpen = false;
     await conversation.save();
     res.json({ success: true, message: 'Conversation closed', data: conversation });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /conversations/:id/notes — Save an internal team note ───────────────
+router.post(
+  '/conversations/:id/notes',
+  [body('text').trim().notEmpty().withMessage('La nota no puede estar vacía')],
+  validate,
+  async (req, res, next) => {
+    try {
+      const conversation = await Conversation.findOne({
+        _id: req.params.id,
+        ownerId: req.user.id,
+      });
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
+
+      conversation.messages.push({
+        role: 'note',
+        content: req.body.text,
+        timestamp: new Date(),
+      });
+      await conversation.save();
+
+      res.json({
+        success: true,
+        data: { ...conversation.toObject(), windowStatus: getWindowStatus(conversation) },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── Quick Replies ('/') CRUD ─────────────────────────────────────────────────
+router.get('/quick-replies', async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    res.json({ success: true, data: config.quickReplies || [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post(
+  '/quick-replies',
+  [
+    body('title').trim().notEmpty().withMessage('El título es requerido'),
+    body('text').trim().notEmpty().withMessage('El texto es requerido'),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const config = await BotConfig.getForUser(req.user.id);
+      config.quickReplies.push({
+        title: req.body.title,
+        text: req.body.text,
+      });
+      await config.save();
+      res.status(201).json({ success: true, data: config.quickReplies });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.delete('/quick-replies/:replyId', async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    config.quickReplies = (config.quickReplies || []).filter(
+      (r) => String(r._id) !== String(req.params.replyId)
+    );
+    await config.save();
+    res.json({ success: true, data: config.quickReplies });
   } catch (error) {
     next(error);
   }

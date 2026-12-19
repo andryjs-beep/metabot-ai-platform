@@ -114,6 +114,20 @@ const botConfigSchema = new mongoose.Schema(
         '¡Hola! 👋 ¿Pudiste ver nuestro catálogo? Si tienes alguna duda con tallas, precios o envíos, escríbenos por aquí y con gusto te ayudamos.',
     },
 
+    // Quick replies ('/') with dynamic variables like {{nombre}}, {{pedido}}
+    quickReplies: {
+      type: [
+        new mongoose.Schema(
+          {
+            title: { type: String, required: true, trim: true },
+            text: { type: String, required: true, trim: true },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
+
     // AI API usage & quota/balance alert tracking
     aiUsage: {
       geminiInputTokens: { type: Number, default: 0 },

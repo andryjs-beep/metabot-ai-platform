@@ -9,10 +9,10 @@ import mongoose from 'mongoose';
 // Sub-schema for individual messages within a conversation
 const messageSchema = new mongoose.Schema(
   {
-    // 'user' | 'assistant'
+    // 'user' | 'assistant' | 'note' (internal team note)
     role: {
       type: String,
-      enum: ['user', 'assistant'],
+      enum: ['user', 'assistant', 'note'],
       required: true,
     },
     content: {
