@@ -13,6 +13,7 @@ import { recordCommentOutcome } from '../utils/commentDiagnostics.js';
 import { recordDmOutcome } from '../utils/dmDiagnostics.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from './aiService.js';
+import { syncLeadAndMaybeCreateOrder, buildLeadPromptInstructions } from './leadOrderService.js';
 import {
   findAutomationForComment,
   matchesAutomationTrigger,
@@ -472,7 +473,17 @@ export const handleIncomingDM = async (webhookData) => {
       .slice(-11, -1)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const { reply } = await generateAIResponse(msgText, historyForAI, null, '', ownerId);
+    const leadForm = await syncLeadAndMaybeCreateOrder({
+      ownerId,
+      conversation,
+      platform: 'facebook',
+      userId: senderId,
+      userName: conversation.userName,
+      msgText,
+    });
+    const leadInstructions = buildLeadPromptInstructions(leadForm);
+
+    const { reply } = await generateAIResponse(msgText, historyForAI, null, leadInstructions, ownerId);
     const replyText = reply;
 
     // Optional configurable delay before sending reply
