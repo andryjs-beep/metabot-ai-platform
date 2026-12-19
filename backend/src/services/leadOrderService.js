@@ -8,6 +8,7 @@
  */
 
 import Product from '../models/Product.js';
+import Conversation from '../models/Conversation.js';
 import { upsertCustomer } from './crmService.js';
 import { createOrder } from './orderService.js';
 
@@ -155,6 +156,19 @@ export const syncLeadAndMaybeCreateOrder = async ({
     conversation.markModified('metadata');
   }
 
+  // Persist atomically to MongoDB (callers like instagramService/facebookService use updateOne, not save)
+  if (conversation._id) {
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      {
+        $set: {
+          'metadata.leadForm': lead,
+          ...(lead.orderCreated ? { crmStatus: 'interested' } : {}),
+        },
+      }
+    );
+  }
+
   // Upsert CRM Customer
   try {
     await upsertCustomer({
@@ -216,6 +230,19 @@ export const syncLeadAndMaybeCreateOrder = async ({
     } catch (err) {
       console.warn('[Order] Auto-create order warning:', err.message);
     }
+  }
+
+  // Persist atomically to MongoDB (callers like instagramService/facebookService use updateOne, not save)
+  if (conversation._id) {
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      {
+        $set: {
+          'metadata.leadForm': lead,
+          ...(lead.orderCreated ? { crmStatus: 'interested' } : {}),
+        },
+      }
+    );
   }
 
   return lead;
