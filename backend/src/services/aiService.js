@@ -113,7 +113,7 @@ export const generateAIResponse = async (
     ownerId: tenantOwnerId,
     isActive: true,
   })
-    .select('name description price currency link category')
+    .select('name description price currency link category targetAudience openingMessage adPromise combos')
     .lean();
 
   if (products.length > 0) {
@@ -138,11 +138,27 @@ export const generateAIResponse = async (
         }
       }
       if (p.link) line += ` | Link: ${p.link}`;
+      if (p.targetAudience) line += ` | Para quién es: ${p.targetAudience}`;
+      if (p.adPromise) line += ` | Promesa del anuncio: ${p.adPromise}`;
+      if (p.openingMessage) line += ` | Mensaje de apertura sugerido: ${p.openingMessage}`;
+      if (Array.isArray(p.combos) && p.combos.length > 0) {
+        const comboStr = p.combos
+          .map((c) => `${c.quantity} uds por ${formatAmount(c.totalPrice, currency)} ${currency}`)
+          .join(', ');
+        line += ` | Combos: ${comboStr}`;
+      }
       return line;
     });
     systemPrompt += `\n\nCatálogo activo de ${config.businessName || 'este negocio'} (única fuente válida para productos y precios):\n${catalogLines.join('\n')}\n\nREGLA DE CATÁLOGO: Responde solo sobre productos que aparecen aquí. Si preguntan por un producto no listado o por disponibilidad que no consta, no lo inventes. Si preguntan si hay catálogo y existen varias categorías, pregunta cuál le interesa; si solo hay una opción, ofrécela directamente. Comparte únicamente el producto o enlace que la persona solicita.`;
   } else {
     systemPrompt += `\n\nEste negocio no tiene productos activos cargados en su catálogo. No inventes productos ni precios; pregunta qué producto le interesa o deriva la consulta al negocio.`;
+  }
+
+  if (Array.isArray(config.faqRules) && config.faqRules.length > 0) {
+    const faqLines = config.faqRules.map(
+      (r) => `- [${r.title}] (Si preguntan: ${(r.keywords || []).join(', ')}): ${r.answer}`
+    );
+    systemPrompt += `\n\nRESPUESTAS Y OBJECIONES DEL NEGOCIO (úsalas como guía exacta):\n${faqLines.join('\n')}`;
   }
 
   if (config.language) {

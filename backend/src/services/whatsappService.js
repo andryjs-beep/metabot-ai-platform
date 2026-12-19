@@ -190,7 +190,28 @@ export const handleIncomingWhatsAppWebhook = async (entry = {}) => {
           { upsert: true, new: true }
         );
 
+        // Detect Meta Click-to-WhatsApp Ad referral (ad_id)
+        const adId = msg.referral?.source_id || msg.referral?.ad_id || '';
+        let adLeadPrefill = {};
+        if (adId && Array.isArray(config.adMappings)) {
+          const mapping = config.adMappings.find((m) => String(m.adId) === String(adId));
+          if (mapping) {
+            adLeadPrefill = {
+              adId: String(adId),
+              adName: mapping.adName || `Anuncio ${adId}`,
+              ...(mapping.productId ? { productId: mapping.productId } : {}),
+              ...(mapping.productName ? { productName: mapping.productName } : {}),
+            };
+          }
+        }
+
         // Sync CRM customer & extract progressive order form
+        if (Object.keys(adLeadPrefill).length > 0) {
+          conversation.metadata = {
+            ...(conversation.metadata || {}),
+            leadForm: { ...(conversation.metadata?.leadForm || {}), ...adLeadPrefill },
+          };
+        }
         const leadForm = await syncLeadAndMaybeCreateOrder({
           ownerId,
           conversation,

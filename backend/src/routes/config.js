@@ -186,6 +186,8 @@ router.put(
     body('whatsappAccessToken').optional().isString(),
     body('whatsappDisplayPhone').optional().isString(),
     body('whatsappAutoReply').optional().isBoolean(),
+    body('adMappings').optional().isArray(),
+    body('faqRules').optional().isArray(),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
     body('exchangeRateBs').optional().isFloat({ min: 0 }),
@@ -203,6 +205,7 @@ router.put(
         'aiUseEmojis', 'aiDataCollectionStyle', 'businessName', 'businessInfo',
         'exchangeRateBs', 'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
         'whatsappPhoneNumberId', 'whatsappBusinessAccountId', 'whatsappDisplayPhone', 'whatsappAutoReply',
+        'adMappings', 'faqRules',
       ];
       if (typeof req.body.whatsappAccessToken === 'string' && req.body.whatsappAccessToken.trim()) {
         updates.whatsappAccessToken = req.body.whatsappAccessToken.trim();
@@ -295,5 +298,39 @@ router.post(
     }
   }
 );
+
+// ─── POST /api/config/seed-faq-templates — Load starter FAQ & Objection templates ───
+const STARTER_FAQ_TEMPLATES = [
+  { category: 'business', title: 'Costo del envío', keywords: ['cuánto vale el envío', 'costo del envío', 'envío gratis', 'domicilio gratis'], answer: 'En Maracaibo y San Francisco tenemos delivery rápido. Para envíos nacionales trabajamos con MRW, TEALCA y ZOOM.' },
+  { category: 'business', title: 'Garantía / Defectos', keywords: ['garantía', 'defecto', 'si sale malo', 'llega dañado', 'si falla'], answer: 'Todos nuestros productos tienen garantía contra defectos de fábrica. Si llega con algún detalle, te lo resolvemos directamente por este chat.' },
+  { category: 'business', title: 'Si no estoy en casa', keywords: ['si no estoy', 'otra persona', 'lo puede recibir', 'portería'], answer: '¡Claro! Puede recibirlo cualquier persona de confianza en tu dirección o portería.' },
+  { category: 'business', title: 'Llamada antes de llegar', keywords: ['me llaman antes', 'avisan antes', 'llaman al llegar'], answer: 'Sí, el repartidor se comunica contigo antes de llegar a la dirección.' },
+  { category: 'business', title: 'Formas de pago', keywords: ['formas de pago', 'medios de pago', 'cómo se paga', 'pago móvil', 'transferencia', 'efectivo'], answer: 'Aceptamos Pago Móvil, transferencia bancaria, efectivo en divisas ($) y Zelle.' },
+  { category: 'business', title: 'Contraentrega vs Anticipado', keywords: ['contraentrega', 'pago al recibir', 'pagar por adelantado'], answer: 'En Maracaibo y San Francisco puedes pagar al recibir (contraentrega). Para envíos nacionales el pago es previo al despacho.' },
+  { category: 'business', title: 'Número de guía / Rastreo', keywords: ['mandan la guía', 'número de guía', 'rastreo', 'seguimiento'], answer: 'Apenas se despacha tu pedido por la transportadora, te enviamos el número de guía por aquí para que lo rastrees.' },
+  { category: 'business', title: 'Cuándo despachan', keywords: ['despachan hoy', 'lo envían hoy', 'cuándo sale'], answer: 'Despachamos el mismo día o al siguiente día hábil apenas confirmes tu pedido.' },
+  { category: 'business', title: 'Tiempo de entrega', keywords: ['cuánto tarda', 'cuánto se demora', 'cuándo llega'], answer: 'En Maracaibo/San Francisco llega el mismo día o al día siguiente. A nivel nacional tarda de 2 a 4 días hábiles.' },
+  { category: 'business', title: 'Cobertura nacional / Agencia', keywords: ['hacen envíos', 'todo el país', 'oficina', 'recoger en oficina'], answer: 'Sí, enviamos a toda Venezuela por MRW, TEALCA o ZOOM, tanto a domicilio como a oficina.' },
+  { category: 'business', title: 'Ventas al por mayor', keywords: ['al por mayor', 'mayorista', 'para revender', 'docena'], answer: 'Sí manejamos precios especiales al mayor. Indícanos cuántas unidades necesitas y te cotizamos.' },
+  { category: 'objection', title: '¿Para qué piden mis datos?', keywords: ['para qué necesitan mis datos', 'no quiero dar mi cédula', 'tantos datos'], answer: 'Tus datos (nombre, teléfono, cédula y dirección/agencia) son únicamente para emitir la guía de envío a tu nombre de forma segura.' },
+  { category: 'objection', title: 'No tengo dinero ahora', keywords: ['no tengo plata', 'cuando me paguen', 'quincena'], answer: '¡No te preocupes! Si estás en Maracaibo o San Francisco puedes pedir cuando cobres y pagas al recibir.' },
+  { category: 'objection', title: 'Lo voy a pensar', keywords: ['lo voy a pensar', 'déjame pensarlo', 'luego te aviso'], answer: '¡Perfecto! Tómate tu tiempo. Cualquier duda sobre tallas, colores o envíos, por aquí estoy para ayudarte.' },
+  { category: 'objection', title: 'Tasa del día / BCV', keywords: ['tasa', 'bcv', 'bolívares', 'bs'], answer: 'Trabajamos con la tasa del día configurada en nuestro sistema. Si deseas pagar en Bs., te indico el monto exacto al momento.' },
+];
+
+router.post('/seed-faq-templates', async (req, res, next) => {
+  try {
+    const config = await BotConfig.getForUser(req.user.id);
+    const existingTitles = new Set((config.faqRules || []).map((r) => r.title.toLowerCase()));
+    const toAdd = STARTER_FAQ_TEMPLATES.filter((t) => !existingTitles.has(t.title.toLowerCase()));
+    if (toAdd.length > 0) {
+      config.faqRules.push(...toAdd);
+      await config.save();
+    }
+    res.json({ success: true, added: toAdd.length, data: config.faqRules });
+  } catch (error) {
+    next(error);
+  }
+});
 
 export default router;

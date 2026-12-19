@@ -63,6 +63,35 @@ const productSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // AI Sales Agent product intelligence
+    targetAudience: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    openingMessage: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    adPromise: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    combos: {
+      type: [
+        new mongoose.Schema(
+          {
+            quantity: { type: Number, required: true, min: 2 },
+            totalPrice: { type: Number, required: true, min: 0 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+
     // Soft-delete / hide from catalog without removing from DB
     isActive: {
       type: Boolean,

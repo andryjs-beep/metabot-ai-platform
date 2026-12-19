@@ -31,6 +31,8 @@ const DEMO_CONFIG = {
   aiResponseLength: 'corto',
   aiUseEmojis: 'pocos',
   aiDataCollectionStyle: 'gradual',
+  adMappings: [],
+  faqRules: [],
   geminiApiKey: '',
   openaiApiKey: '',
   language: 'es',
@@ -196,6 +198,8 @@ export default function Settings() {
         aiResponseLength: data.aiResponseLength || 'corto',
         aiUseEmojis: data.aiUseEmojis || 'pocos',
         aiDataCollectionStyle: data.aiDataCollectionStyle || 'gradual',
+        adMappings: Array.isArray(data.adMappings) ? data.adMappings : [],
+        faqRules: Array.isArray(data.faqRules) ? data.faqRules : [],
         businessName: data.businessName,
         businessInfo: data.businessInfo,
         exchangeRateBs: Number(data.exchangeRateBs) || 0,
@@ -1181,6 +1185,173 @@ export default function Settings() {
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Mapeo de Anuncios (Ad ID -> Producto) */}
+            <div className="p-4 rounded-2xl border border-blue-100 dark:border-blue-900/40 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-gray-900 dark:text-white">
+                    📣 Atribución de Anuncios (Ad ID → Producto)
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Asocia el ID de tu anuncio de Meta Ads con un producto para que el bot sepa qué vino a comprar el cliente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    set('adMappings', [
+                      ...(form.adMappings || []),
+                      { adId: '', adName: '', platform: 'all', productName: '' },
+                    ])
+                  }
+                  className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  + Agregar Anuncio
+                </button>
+              </div>
+              <div className="space-y-2">
+                {(form.adMappings || []).map((ad, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white dark:bg-gray-900 p-2.5 rounded-xl border border-gray-200 dark:border-gray-800">
+                    <input
+                      type="text"
+                      value={ad.adId || ''}
+                      onChange={(e) => {
+                        const next = [...(form.adMappings || [])]
+                        next[idx] = { ...next[idx], adId: e.target.value }
+                        set('adMappings', next)
+                      }}
+                      placeholder="ID del Anuncio (Meta)"
+                      className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={ad.adName || ''}
+                      onChange={(e) => {
+                        const next = [...(form.adMappings || [])]
+                        next[idx] = { ...next[idx], adName: e.target.value }
+                        set('adMappings', next)
+                      }}
+                      placeholder="Nombre (ej: Envío Gratis)"
+                      className="sm:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={ad.productName || ''}
+                      onChange={(e) => {
+                        const next = [...(form.adMappings || [])]
+                        next[idx] = { ...next[idx], productName: e.target.value }
+                        set('adMappings', next)
+                      }}
+                      placeholder="Producto que vende"
+                      className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = [...(form.adMappings || [])]
+                        next.splice(idx, 1)
+                        set('adMappings', next)
+                      }}
+                      className="sm:col-span-1 text-xs text-red-500 hover:text-red-700 font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Respuestas / FAQs y Objeciones */}
+            <div className="p-4 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-gray-900 dark:text-white">
+                    💬 Respuestas y Objeciones ({(form.faqRules || []).length})
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Respuestas exactas para envíos, pagos, garantía y objeciones comunes.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await api.post('/config/seed-faq-templates')
+                      if (res.data?.data) set('faqRules', res.data.data)
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300"
+                  >
+                    Cargar 15 plantillas base
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set('faqRules', [
+                        ...(form.faqRules || []),
+                        { category: 'business', title: 'Nueva respuesta', keywords: [], answer: '' },
+                      ])
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-purple-600 text-white hover:bg-purple-700"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {(form.faqRules || []).map((rule, idx) => (
+                  <div key={idx} className="p-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 space-y-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={rule.category || 'business'}
+                        onChange={(e) => {
+                          const next = [...(form.faqRules || [])]
+                          next[idx] = { ...next[idx], category: e.target.value }
+                          set('faqRules', next)
+                        }}
+                        className="px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                      >
+                        <option value="business">Negocio</option>
+                        <option value="objection">Objeción</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={rule.title || ''}
+                        onChange={(e) => {
+                          const next = [...(form.faqRules || [])]
+                          next[idx] = { ...next[idx], title: e.target.value }
+                          set('faqRules', next)
+                        }}
+                        placeholder="Tema (ej: Formas de pago)"
+                        className="flex-1 px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white font-semibold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = [...(form.faqRules || [])]
+                          next.splice(idx, 1)
+                          set('faqRules', next)
+                        }}
+                        className="text-red-500 hover:text-red-700 font-bold px-1"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={rule.answer || ''}
+                      onChange={(e) => {
+                        const next = [...(form.faqRules || [])]
+                        next[idx] = { ...next[idx], answer: e.target.value }
+                        set('faqRules', next)
+                      }}
+                      placeholder="Lo que contesta el agente..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                    />
+                  </div>
+                ))}
               </div>
             </div>
 

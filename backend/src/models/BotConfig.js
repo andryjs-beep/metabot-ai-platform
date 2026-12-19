@@ -173,6 +173,40 @@ const botConfigSchema = new mongoose.Schema(
       default: [],
     },
 
+    // Meta Ads attribution: map Ad ID -> Product so WA/IG/FB agents know what the lead came for
+    adMappings: {
+      type: [
+        new mongoose.Schema(
+          {
+            adId: { type: String, required: true, trim: true },
+            adName: { type: String, default: '' },
+            platform: { type: String, enum: ['all', 'whatsapp', 'instagram', 'facebook'], default: 'all' },
+            productId: { type: String, default: '' },
+            productName: { type: String, default: '' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
+
+    // Structured FAQ & Objection rules (Global or per-product)
+    faqRules: {
+      type: [
+        new mongoose.Schema(
+          {
+            category: { type: String, enum: ['business', 'objection'], default: 'business' },
+            title: { type: String, required: true, trim: true },
+            keywords: { type: [String], default: [] },
+            answer: { type: String, required: true, trim: true },
+            productId: { type: String, default: '' }, // empty = Global
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
+
     // AI API usage & quota/balance alert tracking
     aiUsage: {
       geminiInputTokens: { type: Number, default: 0 },
