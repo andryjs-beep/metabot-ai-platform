@@ -35,19 +35,22 @@ const metaFetch = (url, options = {}) =>
     signal: options.signal || AbortSignal.timeout(12_000),
   });
 
-// Scopes this app can request today. Every one of them has Standard access
-// enabled, so Meta accepts them in the login dialog.
+// Scopes the login dialog requests. Every entry MUST have Standard access in
+// developers.facebook.com > App Review > Permissions and Features, otherwise
+// Facebook returns "Invalid Scopes: <name>" and blocks the whole reconnect
+// dialog for anyone with a role on the app.
 //
-// ⚠ Requesting a scope the app does NOT have yet makes Facebook return
-// "Invalid Scopes: <name>" and blocks the whole reconnect dialog, so a
-// permission may only be added here after it shows Standard access in
-// developers.facebook.com > App Review > Permissions and Features.
-// pages_manage_engagement (Pages API: reply/moderate comments) was enabled
-// with Standard access on 2026-12-19.
+// Verified with Standard access (2026-12-19): pages_show_list,
+// pages_read_engagement, pages_manage_engagement, pages_manage_metadata,
+// pages_messaging, instagram_basic, instagram_manage_comments,
+// instagram_manage_messages, ads_read.
 //
-// META_EXTRA_OAUTH_SCOPES (comma separated) appends extra scopes at runtime
-// for permissions enabled later, without a code change.
-const BASE_OAUTH_SCOPES = [
+// NOT enabled, so it must never be requested: pages_read_user_content.
+//
+// There is deliberately no env-var escape hatch here: one wrong scope in
+// META_EXTRA_OAUTH_SCOPES breaks reconnect for every account, so a new
+// permission is added to this list only after it shows Standard access.
+const META_OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
   'pages_manage_engagement',
@@ -57,16 +60,6 @@ const BASE_OAUTH_SCOPES = [
   'instagram_manage_comments',
   'instagram_manage_messages',
   'ads_read',
-];
-
-const META_OAUTH_SCOPES = [
-  ...new Set([
-    ...BASE_OAUTH_SCOPES,
-    ...String(process.env.META_EXTRA_OAUTH_SCOPES || '')
-      .split(',')
-      .map((scope) => scope.trim())
-      .filter(Boolean),
-  ]),
 ].join(',');
 
 // In-memory store for short-lived OAuth state tokens (10 min TTL)
