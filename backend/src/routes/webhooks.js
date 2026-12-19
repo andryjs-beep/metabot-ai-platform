@@ -694,6 +694,7 @@ const processWebhookEvent = async (body) => {
               }
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`ig_c:${config.ownerId}:${cid}`)) continue;
+              console.info(`💬 [Instagram Webhook] Comentario recibido; entry=${entry.id}, comment=${cid}, tenant=${config.ownerId}.`);
               try {
                 await handleIncomingComment(change);
               } catch (error) {
@@ -720,6 +721,22 @@ const processWebhookEvent = async (body) => {
               entryId: entry.id,
               handleDM: handleIncomingDM,
             });
+          }
+          // Some IG setups deliver button clicks to standby when another app has
+          // thread control. Process ONLY our own automation postbacks so the
+          // follow-up is not lost; other standby events remain observation-only.
+          for (const standbyEvent of entry.standby || []) {
+            const standbyPayload = standbyEvent?.postback?.payload || standbyEvent?.message?.quick_reply?.payload || '';
+            if (String(standbyPayload).startsWith('AUTO_FLOW:')) {
+              console.warn(`⚠️ [Instagram Webhook] Procesando postback AUTO_FLOW recibido en standby (posible handover activo).`);
+              await processMessagingEvent({
+                event: standbyEvent,
+                platform: 'instagram',
+                config,
+                entryId: entry.id,
+                handleDM: handleIncomingDM,
+              });
+            }
           }
           await logStandbyEvents('Instagram', entry, config);
         });
@@ -761,7 +778,11 @@ const processWebhookEvent = async (body) => {
         await runWithTenant({ ownerId: config.ownerId, config }, async () => {
           // Facebook comments and messaging callbacks may arrive in changes[].
           for (const change of entry.changes || []) {
-            if (change.field === 'feed' && change.value?.item === 'comment') {
+            const isFeedComment =
+              change.field === 'feed' &&
+              (change.value?.item === 'comment' ||
+                (Boolean(change.value?.comment_id) && change.value?.verb === 'add'));
+            if (isFeedComment) {
               const cid = change.value?.comment_id || change.value?.id;
               if (!cid) {
                 console.warn(`⚠️ [Page Webhook entry=${entry.id}] Comment event has no comment id.`);
@@ -769,6 +790,7 @@ const processWebhookEvent = async (body) => {
               }
               if (isOwnAccount(change.value?.from?.id, config, entry.id)) continue;
               if (isDuplicateEvent(`fb_c:${config.ownerId}:${cid}`)) continue;
+              console.info(`💬 [Facebook Webhook] Comentario recibido; entry=${entry.id}, comment=${cid}, tenant=${config.ownerId}.`);
               try {
                 await handleFBComment(change);
               } catch (error) {
@@ -798,6 +820,20 @@ const processWebhookEvent = async (body) => {
               entryId: entry.id,
               handleDM: handleFBDM,
             });
+          }
+          // Same standby fallback for Facebook button clicks.
+          for (const standbyEvent of entry.standby || []) {
+            const standbyPayload = standbyEvent?.postback?.payload || standbyEvent?.message?.quick_reply?.payload || '';
+            if (String(standbyPayload).startsWith('AUTO_FLOW:')) {
+              console.warn(`⚠️ [Facebook Webhook] Procesando postback AUTO_FLOW recibido en standby (posible handover activo).`);
+              await processMessagingEvent({
+                event: standbyEvent,
+                platform: 'facebook',
+                config,
+                entryId: entry.id,
+                handleDM: handleFBDM,
+              });
+            }
           }
           await logStandbyEvents('Facebook', entry, config);
         });

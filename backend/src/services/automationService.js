@@ -59,10 +59,11 @@ export const findAutomationForPost = async (platform, postId) => {
  * 2. Account-wide default flow configured in Automations (works for ads, dark
  *    posts, newly published posts and comments without a media id).
  * 3. When no default is configured and the account has exactly ONE active flow
- *    for the platform, use it as an implicit default. With several active
- *    flows we never guess: the user must choose which one is the default.
+ *    for the platform, use it as an implicit default.
+ * 4. When there are several active flows and no default, try a keyword match
+ *    across them (safe only when exactly one flow matches the comment).
  */
-export const findAutomationForComment = async (platform, postId, config = null) => {
+export const findAutomationForComment = async (platform, postId, config = null, commentText = '') => {
   const ownerId = getTenantOwnerId();
   if (!ownerId) {
     return { automation: null, source: 'none', activeFlowCount: 0 };
@@ -116,7 +117,8 @@ export const findAutomationForComment = async (platform, postId, config = null) 
     ownerId,
     platform,
     isActive: true,
-  }).limit(2);
+  });
+
   if (activeFlows.length === 1) {
     return {
       automation: activeFlows[0],
@@ -124,6 +126,32 @@ export const findAutomationForComment = async (platform, postId, config = null) 
       activeFlowCount: 1,
     };
   }
+
+  if (activeFlows.length > 1) {
+    // Safe fallback: if exactly one active flow's keywords match this comment,
+    // use it. This helps accounts with multiple flows but no default selected.
+    const keywordMatches = activeFlows.filter(
+      (flow) => flow?.triggerType === 'keywords' && matchesAutomationTrigger(flow, commentText)
+    );
+    if (keywordMatches.length === 1) {
+      return {
+        automation: keywordMatches[0],
+        source: 'keyword-match',
+        activeFlowCount: activeFlows.length,
+      };
+    }
+
+    // Also support a single "any comment" flow among many keyword flows.
+    const anyFlows = activeFlows.filter((flow) => flow?.triggerType !== 'keywords');
+    if (anyFlows.length === 1 && keywordMatches.length === 0) {
+      return {
+        automation: anyFlows[0],
+        source: 'any-match',
+        activeFlowCount: activeFlows.length,
+      };
+    }
+  }
+
   return {
     automation: null,
     source: 'none',

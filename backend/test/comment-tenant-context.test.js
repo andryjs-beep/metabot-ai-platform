@@ -90,10 +90,13 @@ test('Meta webhook HMAC can be checked against a tenant-specific app secret', as
   }
 });
 
-test('Instagram private-reply endpoint uses Page ID; direct messages use IG ID', () => {
+test('Instagram private-reply endpoint uses Page ID; direct messages prefer Page ID on FB Login', () => {
   const credentials = { pageId: 'page-1543', instagramAccountId: 'ig-1784' };
   assert.equal(selectInstagramButtonEndpointId({ comment_id: 'comment-id' }, credentials), 'page-1543');
-  assert.equal(selectInstagramButtonEndpointId({ id: 'customer-igsid' }, credentials), 'ig-1784');
+  // Direct DMs should prefer the Page endpoint (graph.facebook.com + Page token).
+  assert.equal(selectInstagramButtonEndpointId({ id: 'customer-igsid' }, credentials), 'page-1543');
+  // Fallback to IG account id when there is no Page id.
+  assert.equal(selectInstagramButtonEndpointId('customer-igsid', { pageId: '', instagramAccountId: 'ig-1784' }), 'ig-1784');
 });
 
 test('Instagram comment handler resolves tenant config before checking the sender', async () => {

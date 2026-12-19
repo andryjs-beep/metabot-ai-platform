@@ -94,6 +94,7 @@ export const handleIncomingComment = async (webhookData) => {
   let config = null;
   let postId = '';
   let text = '';
+  let savedCommentId = null;
 
   try {
     const { value } = webhookData;
@@ -142,6 +143,7 @@ export const handleIncomingComment = async (webhookData) => {
     );
 
     if (savedMsg.replyStatus !== 'pending') return;
+    savedCommentId = savedMsg._id;
 
     // Cache the post preview for the Comments page (best-effort, background).
     attachPostPreview(savedMsg._id, 'facebook', postId);
@@ -153,12 +155,16 @@ export const handleIncomingComment = async (webhookData) => {
       automation: postAutomation,
       source: flowSource,
       activeFlowCount,
-    } = await findAutomationForComment('facebook', postId, config);
-    const isDefaultFlow = flowSource === 'default' || flowSource === 'single';
+    } = await findAutomationForComment('facebook', postId, config, text);
+    const isDefaultFlow = ['default', 'single', 'keyword-match', 'any-match'].includes(flowSource);
     const flowSourceLabel =
       flowSource === 'default'
         ? 'el flujo predeterminado de la cuenta'
-        : 'el único flujo activo de la cuenta';
+        : flowSource === 'keyword-match'
+          ? 'el flujo cuyas palabras clave coinciden con este comentario'
+          : flowSource === 'any-match'
+            ? 'el flujo activo configurado para cualquier comentario'
+            : 'el único flujo activo de la cuenta';
 
     if (postAutomation && postAutomation.isActive !== false) {
       const triggerMatched = matchesAutomationTrigger(postAutomation, text);
@@ -269,6 +275,9 @@ export const handleIncomingComment = async (webhookData) => {
 
     const { reply } = await generateAIResponse(text, [], null, COMMENT_AI_INSTRUCTIONS, ownerId);
     const cleanReply = sanitizePublicReply(reply);
+    if (!cleanReply) {
+      throw new Error('La IA no generó una respuesta para este comentario.');
+    }
 
     await replyToFacebookComment(commentId, cleanReply);
 
@@ -305,6 +314,12 @@ export const handleIncomingComment = async (webhookData) => {
       `❌ [FB Comment page=${config?.metaPageId || 'unknown'} tenant=${config?.ownerId || 'unknown'}] Error handling comment:`,
       error.message
     );
+    if (savedCommentId) {
+      await Message.updateOne(
+        { _id: savedCommentId, replyStatus: 'pending' },
+        { $set: { replyStatus: 'failed' } }
+      ).catch(() => {});
+    }
     await recordCommentOutcome(config, {
       platform: 'facebook',
       postId,

@@ -141,13 +141,27 @@ const graphGet = async (
  * @param {string} message      - Text message to send.
  */
 export const sendInstagramDM = async (recipientId, message) => {
-  const igAccountId = await getIgAccountId();
-
-  return graphPost(`${igAccountId}/messages`, {
+  // Use the Page-scoped endpoint (works with the Page token on graph.facebook.com
+  // for both Messenger and Instagram Messaging). Falling back to the IG account id
+  // keeps compatibility with older configs that only stored that id.
+  const credentials = await resolveMetaCredentials();
+  const primary = credentials.pageId || credentials.instagramAccountId || (await getIgAccountId());
+  const payload = {
     recipient: { id: recipientId },
     message: { text: message },
     messaging_type: 'RESPONSE',
-  });
+  };
+
+  try {
+    return await graphPost(`${primary}/messages`, payload);
+  } catch (error) {
+    const fallback = credentials.instagramAccountId && credentials.instagramAccountId !== primary
+      ? credentials.instagramAccountId
+      : null;
+    if (!fallback) throw error;
+    console.warn(`⚠️ [IG DM] Reintentando con endpoint alterno tras error: ${error.message}`);
+    return graphPost(`${fallback}/messages`, payload);
+  }
 };
 
 /**
@@ -241,10 +255,14 @@ export const buildButtonMessagePayload = (text, buttonText, payload) => {
   };
 };
 
-export const selectInstagramButtonEndpointId = (recipient, { pageId = '', instagramAccountId = '' } = {}) =>
-  recipient && typeof recipient === 'object' && recipient.comment_id
-    ? String(pageId || '')
-    : String(instagramAccountId || '');
+export const selectInstagramButtonEndpointId = (recipient, { pageId = '', instagramAccountId = '' } = {}) => {
+  if (recipient && typeof recipient === 'object' && recipient.comment_id) {
+    return String(pageId || '');
+  }
+  // For direct DMs prefer the Page endpoint (Facebook Login / graph.facebook.com).
+  // Fall back to the IG account id for configs that only have it.
+  return String(pageId || instagramAccountId || '');
+};
 
 export const sendButtonDM = async (
   recipient,
