@@ -13,9 +13,23 @@ import { createOrder } from './orderService.js';
 
 const MAPS_URL_REGEX = /(https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.com\/maps)[^\s]+)/i;
 const PHONE_REGEX = /(?:\+?58[\s-]?)?(0?4(?:12|14|24|16|26)[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2})/i;
-const CEDULA_REGEX = /(?:c[eé]dula|ci|c\.i\.|v-|e-)\s*:?\s*([VEve]?-?\s*\d{6,9})/i;
+const CEDULA_KEYWORD_REGEX = /(?:c[eé]dula|ci|c\.i\.|v-|e-)\s*:?\s*([VEve]?-?\s*[\d.]{6,11})/i;
+const CEDULA_PLAIN_REGEX = /\b([VEve]?-?\d{1,2}\.?\d{3}\.?\d{3})\b/;
 
 const CARRIERS = ['MRW', 'TEALCA', 'ZOOM', 'DOMESA', 'LIBERTY'];
+const LOCAL_CITIES = ['maracaibo', 'san francisco'];
+const NATIONAL_CITIES = [
+  'caracas', 'valencia', 'barquisimeto', 'maracay', 'barinas', 'merida', 'mérida',
+  'san cristobal', 'san cristóbal', 'puerto la cruz', 'lecheria', 'lechería',
+  'maturin', 'maturín', 'ciudad guayana', 'puerto ordaz', 'san felix', 'san félix',
+  'cumana', 'cumaná', 'coro', 'punto fijo', 'cabimas', 'ciudad ojeda', 'valera',
+  'trujillo', 'guanare', 'acarigua', 'araure', 'san felipe', 'los teques',
+  'guarenas', 'guatire', 'charallave', 'porlamar', 'margarita', 'el tigre',
+  'anaco', 'upata', 'san fernando', 'calabozo', 'san juan de los morros', 'barcelona',
+  'turmero', 'cagua', 'la victoria', 'carupano', 'carúpano', 'tovar', 'el vigia', 'el vigía',
+];
+
+const STOPWORDS = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'para', 'con', 'por', 'en', 'y', 'o', 'quiero', 'me', 'interesa', 'precio', 'tienes']);
 
 /**
  * Extract structured lead/order fields from an incoming user message
@@ -37,19 +51,30 @@ export const extractLeadFieldsFromMessage = async (text = '', existing = {}, own
     lead.phone = phoneMatch[1].replace(/[\s-]/g, '');
   }
 
-  // 3. Cédula
-  const cedulaMatch = String(text || '').match(CEDULA_REGEX);
+  // 3. Cédula (with keyword or standalone V-12345678 / 12.345.678 / 7-8 digits)
+  const cedulaMatch =
+    String(text || '').match(CEDULA_KEYWORD_REGEX) ||
+    (!phoneMatch ? String(text || '').match(CEDULA_PLAIN_REGEX) : null);
   if (cedulaMatch?.[1]) {
-    lead.cedula = cedulaMatch[1].replace(/\s+/g, '').toUpperCase();
+    lead.cedula = cedulaMatch[1].replace(/[\s.]/g, '').toUpperCase();
   }
 
-  // 4. Local vs National & Carrier
-  if (lower.includes('maracaibo')) {
-    lead.city = 'Maracaibo';
-    lead.deliveryScope = 'local';
-  } else if (lower.includes('san francisco')) {
-    lead.city = 'San Francisco';
-    lead.deliveryScope = 'local';
+  // 4. Local vs National City & Carrier
+  for (const c of LOCAL_CITIES) {
+    if (lower.includes(c)) {
+      lead.city = c.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      lead.deliveryScope = 'local';
+      break;
+    }
+  }
+  if (!lead.deliveryScope || lead.deliveryScope !== 'local') {
+    for (const c of NATIONAL_CITIES) {
+      if (lower.includes(c)) {
+        lead.city = c.replace(/\b\w/g, (ch) => ch.toUpperCase());
+        lead.deliveryScope = 'national';
+        break;
+      }
+    }
   }
 
   for (const carrier of CARRIERS) {
@@ -60,16 +85,40 @@ export const extractLeadFieldsFromMessage = async (text = '', existing = {}, own
     }
   }
 
-  // 5. Match active product name if not yet set or user mentions a new one
+  // 5. Match active product name (exact or token-based fuzzy match)
   if (ownerId) {
     const products = await Product.find({ ownerId, isActive: true }).select('_id name price currency').lean();
+    const msgTokens = lower
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+
+    let bestProduct = null;
+    let bestScore = 0;
+
     for (const p of products) {
-      if (p.name && lower.includes(p.name.toLowerCase())) {
-        lead.productId = String(p._id);
-        lead.productName = p.name;
-        if (p.price) lead.productPrice = p.price;
+      if (!p.name) continue;
+      const pLower = p.name.toLowerCase();
+      if (lower.includes(pLower) || (msgTokens.length >= 2 && pLower.includes(msgTokens.join(' ')))) {
+        bestProduct = p;
+        bestScore = 999;
         break;
       }
+      const pTokens = pLower
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+      const overlap = msgTokens.filter((t) => pTokens.includes(t)).length;
+      if (overlap >= 2 && overlap > bestScore) {
+        bestScore = overlap;
+        bestProduct = p;
+      }
+    }
+
+    if (bestProduct) {
+      lead.productId = String(bestProduct._id);
+      lead.productName = bestProduct.name;
+      if (bestProduct.price) lead.productPrice = bestProduct.price;
     }
   }
 
@@ -94,11 +143,17 @@ export const syncLeadAndMaybeCreateOrder = async ({
   if (!lead.name && userName && userName !== 'Unknown User') {
     lead.name = userName;
   }
+  if (platform === 'whatsapp' && !lead.phone && userId) {
+    lead.phone = String(userId).replace(/[^\d+]/g, '');
+  }
 
   conversation.metadata = {
     ...(conversation.metadata || {}),
     leadForm: lead,
   };
+  if (typeof conversation.markModified === 'function') {
+    conversation.markModified('metadata');
+  }
 
   // Upsert CRM Customer
   try {
