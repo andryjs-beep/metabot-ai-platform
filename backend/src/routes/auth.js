@@ -38,14 +38,19 @@ const metaFetch = (url, options = {}) =>
 // Scopes this app can request today. Every one of them has Standard access
 // enabled, so Meta accepts them in the login dialog.
 //
-// Extra scopes can be appended at runtime with META_EXTRA_OAUTH_SCOPES (comma
-// separated) AFTER they are enabled for the app in developers.facebook.com >
-// App Review > Permissions and Features. Requesting a scope the app does not
-// have yet makes Facebook return "Invalid Scopes: <name>" and blocks the
-// reconnect dialog, so they must never be hard-coded here.
+// ⚠ Requesting a scope the app does NOT have yet makes Facebook return
+// "Invalid Scopes: <name>" and blocks the whole reconnect dialog, so a
+// permission may only be added here after it shows Standard access in
+// developers.facebook.com > App Review > Permissions and Features.
+// pages_manage_engagement (Pages API: reply/moderate comments) was enabled
+// with Standard access on 2026-12-19.
+//
+// META_EXTRA_OAUTH_SCOPES (comma separated) appends extra scopes at runtime
+// for permissions enabled later, without a code change.
 const BASE_OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
+  'pages_manage_engagement',
   'pages_manage_metadata',
   'pages_messaging',
   'instagram_basic',
