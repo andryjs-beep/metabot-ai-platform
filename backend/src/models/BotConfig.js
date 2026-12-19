@@ -78,6 +78,37 @@ const botConfigSchema = new mongoose.Schema(
       default: 'es',
     },
 
+    // Quick AI Sales Agent personality controls
+    aiAgentName: {
+      type: String,
+      default: '',
+    },
+    aiTone: {
+      type: String,
+      enum: ['cercano', 'profesional', 'alegre'],
+      default: 'cercano',
+    },
+    aiTreatment: {
+      type: String,
+      enum: ['tu', 'usted'],
+      default: 'tu',
+    },
+    aiResponseLength: {
+      type: String,
+      enum: ['muy_corto', 'corto', 'detallado'],
+      default: 'corto',
+    },
+    aiUseEmojis: {
+      type: String,
+      enum: ['no', 'pocos', 'si'],
+      default: 'pocos',
+    },
+    aiDataCollectionStyle: {
+      type: String,
+      enum: ['gradual', 'all_at_once'],
+      default: 'gradual',
+    },
+
     // Business display name (injected into system prompt)
     businessName: {
       type: String,

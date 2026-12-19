@@ -73,6 +73,35 @@ export const generateAIResponse = async (
     systemPrompt += `\nInformación del negocio: ${config.businessInfo}`;
   }
 
+  // Structured sales personality & conversion style
+  const toneMap = {
+    cercano: 'cercano, cálido y conversacional (como un asesor real por WhatsApp/IG)',
+    profesional: 'profesional, claro y confiable',
+    alegre: 'alegre, entusiasta y positivo',
+  };
+  const lengthMap = {
+    muy_corto: '1 a 2 frases muy breves y directas',
+    corto: '2 a 4 frases cortas y fáciles de leer',
+    detallado: 'completa pero bien estructurada con viñetas si hace falta',
+  };
+  const emojiMap = {
+    no: 'NO uses emojis.',
+    pocos: 'Usa pocos emojis (máximo 1 o 2 por mensaje).',
+    si: 'Usa emojis de forma natural para dar energía y claridad.',
+  };
+  const dataStyle =
+    config.aiDataCollectionStyle === 'all_at_once'
+      ? 'Cuando el cliente quiera comprar, solicita todos los datos faltantes en un solo mensaje ordenado.'
+      : 'Cuando el cliente quiera comprar, pide los datos faltantes de a poco (1 o 2 por mensaje) para mantener la conversación fluida.';
+
+  systemPrompt += `\n\nESTILO DE ATENCIÓN Y VENTAS:`;
+  if (config.aiAgentName) systemPrompt += `\n- Te llamas: ${config.aiAgentName}.`;
+  systemPrompt += `\n- Tono: ${toneMap[config.aiTone] || toneMap.cercano}.`;
+  systemPrompt += `\n- Trato: habla siempre de "${config.aiTreatment === 'usted' ? 'usted' : 'tú'}".`;
+  systemPrompt += `\n- Largo de respuesta: ${lengthMap[config.aiResponseLength] || lengthMap.corto}.`;
+  systemPrompt += `\n- Emojis: ${emojiMap[config.aiUseEmojis] || emojiMap.pocos}`;
+  systemPrompt += `\n- Toma de pedidos: ${dataStyle}`;
+
   const exchangeRateBs = Number(config.exchangeRateBs);
   if (Number.isFinite(exchangeRateBs) && exchangeRateBs > 0) {
     systemPrompt += `\n\nTasa configurada por este negocio: 1 USD = ${exchangeRateBs} Bs. Esta tasa pertenece únicamente a este negocio.`;

@@ -10,6 +10,8 @@
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
 import BotConfig from '../models/BotConfig.js';
+import { generateAIResponse } from '../services/aiService.js';
+import { extractLeadFieldsFromMessage, buildLeadPromptInstructions } from '../services/leadOrderService.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import Product from '../models/Product.js';
@@ -173,6 +175,12 @@ router.put(
     body('replyDelayValue').optional().isFloat({ min: 0, max: 600 }),
     body('replyDelayUnit').optional().isIn(['seconds', 'minutes']),
     body('language').optional().isString().isLength({ min: 2, max: 10 }),
+    body('aiAgentName').optional().isString().isLength({ max: 40 }),
+    body('aiTone').optional().isIn(['cercano', 'profesional', 'alegre']),
+    body('aiTreatment').optional().isIn(['tu', 'usted']),
+    body('aiResponseLength').optional().isIn(['muy_corto', 'corto', 'detallado']),
+    body('aiUseEmojis').optional().isIn(['no', 'pocos', 'si']),
+    body('aiDataCollectionStyle').optional().isIn(['gradual', 'all_at_once']),
     body('businessName').optional().isString(),
     body('businessInfo').optional().isString(),
     body('exchangeRateBs').optional().isFloat({ min: 0 }),
@@ -186,7 +194,8 @@ router.put(
       const allowedFields = [
         'systemPrompt', 'aiModel', 'geminiModel', 'openaiModel',
         'autoReplyComments', 'autoReplyDMs', 'replyDelayValue', 'replyDelayUnit',
-        'language', 'businessName', 'businessInfo',
+        'language', 'aiAgentName', 'aiTone', 'aiTreatment', 'aiResponseLength',
+        'aiUseEmojis', 'aiDataCollectionStyle', 'businessName', 'businessInfo',
         'exchangeRateBs', 'remarketingEnabled', 'remarketingDelayHours', 'remarketingMessage',
       ];
 
@@ -240,5 +249,42 @@ router.post('/reset-usage', async (req, res, next) => {
     next(error);
   }
 });
+
+// ─── POST /api/config/ai-simulator — Private sandbox to test AI + lead extraction ───
+router.post(
+  '/ai-simulator',
+  [
+    body('message').trim().notEmpty().withMessage('El mensaje es requerido'),
+    body('history').optional().isArray(),
+    body('leadForm').optional().isObject(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { message, history = [], leadForm = {} } = req.body;
+      const updatedLead = await extractLeadFieldsFromMessage(message, leadForm, req.user.id);
+      const leadInstructions = buildLeadPromptInstructions(updatedLead);
+
+      const { reply, modelUsed } = await generateAIResponse(
+        message,
+        history.slice(-10),
+        null,
+        leadInstructions,
+        req.user.id
+      );
+
+      res.json({
+        success: true,
+        data: {
+          reply,
+          modelUsed,
+          leadForm: updatedLead,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 export default router;

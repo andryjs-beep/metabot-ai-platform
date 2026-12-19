@@ -25,6 +25,12 @@ const DEMO_CONFIG = {
   aiModel: 'gemini',
   geminiModel: 'gemini-3.5-flash-lite',
   openaiModel: 'gpt-4o-mini',
+  aiAgentName: '',
+  aiTone: 'cercano',
+  aiTreatment: 'tu',
+  aiResponseLength: 'corto',
+  aiUseEmojis: 'pocos',
+  aiDataCollectionStyle: 'gradual',
   geminiApiKey: '',
   openaiApiKey: '',
   language: 'es',
@@ -103,6 +109,11 @@ export default function Settings() {
   const queryClient = useQueryClient()
   const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('meta')
+  const [simMessages, setSimMessages] = useState([])
+  const [simInput, setSimInput] = useState('')
+  const [simLeadForm, setSimLeadForm] = useState({})
+  const [simLoading, setSimLoading] = useState(false)
+  const [simError, setSimError] = useState('')
   const [saved, setSaved] = useState(false)
   const [form, setForm] = useState(DEMO_CONFIG)
   const [copied, setCopied] = useState(false)
@@ -179,6 +190,12 @@ export default function Settings() {
         remarketingDelayHours: Number(data.remarketingDelayHours) || 2,
         remarketingMessage: data.remarketingMessage ?? '',
         language: data.language,
+        aiAgentName: data.aiAgentName || '',
+        aiTone: data.aiTone || 'cercano',
+        aiTreatment: data.aiTreatment || 'tu',
+        aiResponseLength: data.aiResponseLength || 'corto',
+        aiUseEmojis: data.aiUseEmojis || 'pocos',
+        aiDataCollectionStyle: data.aiDataCollectionStyle || 'gradual',
         businessName: data.businessName,
         businessInfo: data.businessInfo,
         exchangeRateBs: Number(data.exchangeRateBs) || 0,
@@ -940,6 +957,232 @@ export default function Settings() {
                 placeholder="Eres un asistente de ventas amigable..."
               />
             </Field>
+
+            {/* Personalidad rápida del Agente */}
+            <div className="p-4 rounded-2xl border border-purple-100 dark:border-purple-900/40 bg-purple-50/40 dark:bg-purple-950/20 space-y-4">
+              <div>
+                <p className="text-sm font-bold text-gray-900 dark:text-white">
+                  🎭 Personalidad rápida del Agente de Ventas
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Ajusta cómo habla tu bot y cómo pide los datos para cerrar pedidos.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Nombre del asesor (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.aiAgentName || ''}
+                    onChange={(e) => set('aiAgentName', e.target.value)}
+                    placeholder="Ej: Valeria"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Tono
+                  </label>
+                  <select
+                    value={form.aiTone || 'cercano'}
+                    onChange={(e) => set('aiTone', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  >
+                    <option value="cercano">Cercano (tipo WhatsApp/IG)</option>
+                    <option value="profesional">Profesional</option>
+                    <option value="alegre">Alegre y entusiasta</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Trato
+                  </label>
+                  <select
+                    value={form.aiTreatment || 'tu'}
+                    onChange={(e) => set('aiTreatment', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  >
+                    <option value="tu">Tú</option>
+                    <option value="usted">Usted</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Largo de respuesta
+                  </label>
+                  <select
+                    value={form.aiResponseLength || 'corto'}
+                    onChange={(e) => set('aiResponseLength', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  >
+                    <option value="muy_corto">Muy corto (1-2 frases)</option>
+                    <option value="corto">Corto (2-4 frases)</option>
+                    <option value="detallado">Detallado</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Emojis
+                  </label>
+                  <select
+                    value={form.aiUseEmojis || 'pocos'}
+                    onChange={(e) => set('aiUseEmojis', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  >
+                    <option value="no">No usar emojis</option>
+                    <option value="pocos">Pocos (1-2 por mensaje)</option>
+                    <option value="si">Sí, natural</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Cómo pide los datos
+                  </label>
+                  <select
+                    value={form.aiDataCollectionStyle || 'gradual'}
+                    onChange={(e) => set('aiDataCollectionStyle', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                  >
+                    <option value="gradual">De a poco (1-2 datos)</option>
+                    <option value="all_at_once">Todos en un mensaje</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Simulador en Vivo */}
+            <div className="p-4 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-gray-900 dark:text-white">
+                    🧪 Simulador de Agente IA en Vivo
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Prueba cómo responde tu bot y qué datos del pedido extrae en tiempo real (guarda cambios primero).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSimMessages([])
+                    setSimLeadForm({})
+                    setSimError('')
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  Reiniciar
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="lg:col-span-2 flex flex-col border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-950">
+                  <div className="h-56 overflow-y-auto p-3 space-y-2">
+                    {simMessages.length === 0 && (
+                      <p className="text-xs text-gray-400 text-center py-12">
+                        Escribe un mensaje abajo (ej: &quot;Hola, quiero una franela en Maracaibo&quot;) para probar.
+                      </p>
+                    )}
+                    {simMessages.map((m, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex ${m.role === 'user' ? 'justify-start' : 'justify-end'}`}
+                      >
+                        <div
+                          className={`max-w-[85%] px-3 py-2 rounded-xl text-xs whitespace-pre-wrap ${
+                            m.role === 'user'
+                              ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700'
+                              : 'bg-purple-600 text-white'
+                          }`}
+                        >
+                          {m.content}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {simError && (
+                    <p className="px-3 py-1.5 text-xs text-red-600 bg-red-50 dark:bg-red-950/30">
+                      {simError}
+                    </p>
+                  )}
+                  <div className="p-2 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex gap-2">
+                    <input
+                      type="text"
+                      value={simInput}
+                      onChange={(e) => setSimInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && simInput.trim() && !simLoading) {
+                          e.preventDefault()
+                          document.getElementById('sim-send-btn')?.click()
+                        }
+                      }}
+                      placeholder="Escribe como cliente..."
+                      className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white"
+                    />
+                    <button
+                      id="sim-send-btn"
+                      type="button"
+                      disabled={simLoading || !simInput.trim()}
+                      onClick={async () => {
+                        const text = simInput.trim()
+                        if (!text) return
+                        setSimInput('')
+                        setSimError('')
+                        const nextHistory = [...simMessages, { role: 'user', content: text }]
+                        setSimMessages(nextHistory)
+                        setSimLoading(true)
+                        try {
+                          const res = await api.post('/config/ai-simulator', {
+                            message: text,
+                            history: simMessages,
+                            leadForm: simLeadForm,
+                          })
+                          const data = res.data?.data
+                          if (data?.reply) {
+                            setSimMessages((prev) => [
+                              ...prev,
+                              { role: 'assistant', content: data.reply },
+                            ])
+                          }
+                          if (data?.leadForm) {
+                            setSimLeadForm(data.leadForm)
+                          }
+                        } catch (err) {
+                          setSimError(err?.response?.data?.error || 'Error al simular respuesta')
+                        } finally {
+                          setSimLoading(false)
+                        }
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-40"
+                    >
+                      {simLoading ? '...' : 'Enviar'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Lo que entendió la IA */}
+                <div className="p-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/60 space-y-2 text-xs">
+                  <p className="font-bold text-gray-900 dark:text-white">Lo que entendió la IA</p>
+                  {[
+                    ['Producto', simLeadForm.productName],
+                    ['Nombre', simLeadForm.name],
+                    ['Teléfono', simLeadForm.phone],
+                    ['Cédula', simLeadForm.cedula],
+                    ['Ciudad', simLeadForm.city],
+                    ['Transportadora', simLeadForm.carrier],
+                    ['Pin Maps', simLeadForm.mapsUrl ? 'Recibido ✅' : ''],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex justify-between gap-2">
+                      <span className="text-gray-500 dark:text-gray-400">{k}:</span>
+                      <span className="font-semibold text-gray-900 dark:text-white text-right truncate max-w-[140px]">
+                        {v || <span className="text-gray-400 font-normal">—</span>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
 
             <Field
               label="Proveedor y Modelo de IA"
