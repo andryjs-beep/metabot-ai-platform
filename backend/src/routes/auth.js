@@ -35,18 +35,33 @@ const metaFetch = (url, options = {}) =>
     signal: options.signal || AbortSignal.timeout(12_000),
   });
 
-const META_OAUTH_SCOPES = [
+// Scopes this app can request today. Every one of them has Standard access
+// enabled, so Meta accepts them in the login dialog.
+//
+// Extra scopes can be appended at runtime with META_EXTRA_OAUTH_SCOPES (comma
+// separated) AFTER they are enabled for the app in developers.facebook.com >
+// App Review > Permissions and Features. Requesting a scope the app does not
+// have yet makes Facebook return "Invalid Scopes: <name>" and blocks the
+// reconnect dialog, so they must never be hard-coded here.
+const BASE_OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
-  // Required by the Pages API to publish a reply to a Page post comment
-  // (Meta: "Moderate comments"). Without it every comment reply returns #10.
-  'pages_manage_engagement',
   'pages_manage_metadata',
   'pages_messaging',
   'instagram_basic',
   'instagram_manage_comments',
   'instagram_manage_messages',
   'ads_read',
+];
+
+const META_OAUTH_SCOPES = [
+  ...new Set([
+    ...BASE_OAUTH_SCOPES,
+    ...String(process.env.META_EXTRA_OAUTH_SCOPES || '')
+      .split(',')
+      .map((scope) => scope.trim())
+      .filter(Boolean),
+  ]),
 ].join(',');
 
 // In-memory store for short-lived OAuth state tokens (10 min TTL)
@@ -302,7 +317,7 @@ const describeMissingCommentScopes = async (pageAccessToken, appId, appSecret) =
   if (missing.length === 0) return null;
   return `El token de esta Fanpage no incluye ${missing.join(
     ', '
-  )}: por eso Meta rechaza responder comentarios desde el panel. Pulsa "Reconectar cuenta" dejando TODAS las páginas marcadas para renovar los permisos.`;
+  )}. Solo importa si Meta rechaza responder comentarios por permisos: en ese caso actívalo en developers.facebook.com > App Review > Permissions and Features y vuelve a conectar la cuenta.`;
 };
 
 /**

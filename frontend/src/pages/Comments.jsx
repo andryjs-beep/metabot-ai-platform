@@ -109,7 +109,7 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
   const displayReply = suggestedReply || comment.aiReply
   // Real reason the last send attempt failed (local error, or stored by the API)
   const failureMessage = sendError || (status === 'failed' ? comment.replyError || '' : '')
-  const needsReconnect = /permission|pages_manage_engagement|code 10/i.test(failureMessage)
+  const isPermissionError = /permission|pages_manage_engagement|code 10/i.test(failureMessage)
 
   // Jump to the Messages inbox with this person's chat selected. The backend
   // finds or creates the conversation so it also works if they never wrote.
@@ -309,11 +309,12 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
             No se pudo enviar la respuesta
           </p>
           <p className="text-xs text-red-600 dark:text-red-400 break-words">{failureMessage}</p>
-          {needsReconnect && (
+          {isPermissionError && (
             <p className="text-xs text-red-600/80 dark:text-red-400/80">
-              Falta el permiso de Meta para responder comentarios: ve a{' '}
-              <span className="font-semibold">Settings → Reconectar cuenta</span> (deja todas las
-              páginas marcadas) para renovar los permisos.
+              Meta rechazó la operación por permisos. Copia tal cual el mensaje de arriba; si
+              menciona <span className="font-semibold">pages_manage_engagement</span>, ese permiso
+              hay que habilitarlo en developers.facebook.com → App Review → Permissions and
+              Features y después volver a conectar la cuenta.
             </p>
           )}
         </div>

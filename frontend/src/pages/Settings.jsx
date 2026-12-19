@@ -923,7 +923,7 @@ export default function Settings() {
             )}
 
             {metaConfig?.commentReplyScopeWarning && (
-              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">
+              <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                 <AlertCircle size={15} className="mt-0.5 flex-shrink-0" />
                 <span>{metaConfig.commentReplyScopeWarning}</span>
               </div>
