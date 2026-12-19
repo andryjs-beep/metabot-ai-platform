@@ -12,15 +12,21 @@
 
 import { Router } from 'express';
 import { body, validationResult } from 'express-validator';
+import multer from 'multer';
 import Conversation from '../models/Conversation.js';
 import BotConfig from '../models/BotConfig.js';
 import Product from '../models/Product.js';
 import { generateAIResponse } from '../services/aiService.js';
 import { sendInstagramDM, sendFacebookDM } from '../services/metaApi.js';
-import { sendWhatsAppMessage } from '../services/whatsappService.js';
+import { sendWhatsAppMessage, sendWhatsAppMedia } from '../services/whatsappService.js';
+import { uploadMediaBuffer } from '../services/cloudinaryService.js';
 import { isWithin24hWindow, getWindowStatus } from '../services/remarketingService.js';
 
 const router = Router();
+const mediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 16 * 1024 * 1024 },
+});
 
 const validate = (req, res, next) => {
   const errors = validationResult(req);
@@ -467,6 +473,91 @@ router.put(
       res.json({
         success: true,
         data: { ...conversation, windowStatus: getWindowStatus(conversation) },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ─── POST /upload — Upload image, video, or audio/voice note to Cloudinary ───
+router.post('/upload', mediaUpload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file?.buffer) {
+      return res.status(400).json({ success: false, error: 'Archivo requerido' });
+    }
+    const uploaded = await uploadMediaBuffer(req.file.buffer, 'metabot-media');
+    const mime = req.file.mimetype || '';
+    const mediaType = mime.startsWith('video/')
+      ? 'video'
+      : mime.startsWith('audio/')
+        ? 'audio'
+        : 'image';
+
+    res.json({
+      success: true,
+      data: {
+        url: uploaded.url,
+        mediaType,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /conversations/:id/media — Send media attachment to user ───────────
+router.post(
+  '/conversations/:id/media',
+  [
+    body('mediaUrl').trim().notEmpty().withMessage('mediaUrl es requerido'),
+    body('mediaType').optional().isIn(['image', 'video', 'audio']),
+    body('caption').optional().isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const conversation = await Conversation.findOne({
+        _id: req.params.id,
+        ownerId: req.user.id,
+      });
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: 'Conversation not found' });
+      }
+      if (!isWithin24hWindow(conversation)) {
+        return res.status(400).json({
+          success: false,
+          error: 'La ventana de 24 horas ha expirado.',
+        });
+      }
+
+      const { mediaUrl, mediaType = 'image', caption = '' } = req.body;
+
+      if (conversation.platform === 'whatsapp') {
+        await sendWhatsAppMedia(conversation.userId, mediaUrl, mediaType, caption);
+      } else {
+        const label =
+          mediaType === 'audio' ? '🎤 Nota de voz' : mediaType === 'video' ? '🎥 Video' : '🖼️ Imagen';
+        const text = caption ? `${caption}\n${label}: ${mediaUrl}` : `${label}: ${mediaUrl}`;
+        await sendReply(conversation, text);
+      }
+
+      const labelText =
+        caption ||
+        (mediaType === 'audio' ? '🎤 Nota de voz' : mediaType === 'video' ? '🎥 Video' : '🖼️ Imagen');
+
+      conversation.messages.push({
+        role: 'assistant',
+        content: labelText,
+        mediaUrl,
+        timestamp: new Date(),
+      });
+      conversation.lastActivity = new Date();
+      await conversation.save();
+
+      res.json({
+        success: true,
+        data: { ...conversation.toObject(), windowStatus: getWindowStatus(conversation) },
       });
     } catch (error) {
       next(error);

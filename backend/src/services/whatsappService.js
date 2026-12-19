@@ -58,6 +58,60 @@ export const sendWhatsAppMessage = async (to, text, credentials = {}) => {
 };
 
 /**
+ * Send an image, video, or audio/voice note via WhatsApp Cloud API.
+ */
+export const sendWhatsAppMedia = async (
+  to,
+  mediaUrl,
+  mediaType = 'image',
+  caption = '',
+  credentials = {}
+) => {
+  const config =
+    credentials.phoneNumberId && credentials.accessToken ? null : await BotConfig.getSingleton();
+
+  const phoneNumberId =
+    credentials.phoneNumberId ||
+    config?.whatsappPhoneNumberId ||
+    process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const accessToken =
+    credentials.accessToken ||
+    config?.whatsappAccessToken ||
+    process.env.WHATSAPP_ACCESS_TOKEN;
+
+  if (!phoneNumberId || !accessToken) {
+    throw new Error('Faltan credenciales de WhatsApp Cloud API.');
+  }
+
+  const type = ['image', 'video', 'audio'].includes(mediaType) ? mediaType : 'image';
+  const mediaPayload = { link: mediaUrl };
+  if (caption && (type === 'image' || type === 'video')) {
+    mediaPayload.caption = caption;
+  }
+
+  const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: String(to).replace(/[^\d]/g, ''),
+      type,
+      [type]: mediaPayload,
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error?.message || `Error WhatsApp Media API (${res.status})`);
+  }
+  return data;
+};
+
+/**
  * Process an incoming `whatsapp_business_account` webhook entry.
  */
 export const handleIncomingWhatsAppWebhook = async (entry = {}) => {

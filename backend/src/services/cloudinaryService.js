@@ -49,6 +49,26 @@ export const uploadImageBuffer = (buffer, folder = 'metabot') =>
     stream.end(buffer);
   });
 
+/** Upload any media buffer (image, video, audio/voice note). */
+export const uploadMediaBuffer = (buffer, folder = 'metabot-media') =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder, resource_type: 'auto' },
+      (error, result) => {
+        if (error) return reject(error);
+        if (!result?.secure_url) {
+          return reject(new Error('Cloudinary no devolvió el archivo subido.'));
+        }
+        resolve({
+          url: result.secure_url,
+          publicId: result.public_id,
+          resourceType: result.resource_type,
+        });
+      }
+    );
+    stream.end(buffer);
+  });
+
 /**
  * Upload an image from a remote URL to Cloudinary.
  * Useful for mirroring Meta media before it expires.

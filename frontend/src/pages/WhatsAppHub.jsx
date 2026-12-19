@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api/client.js'
+import MediaComposerControls from '../components/MediaComposerControls.jsx'
 
 const CRM_STAGES = [
   { id: 'new', label: 'Nuevo' },
@@ -138,6 +139,7 @@ export default function WhatsAppHub() {
     id: m._id || `wa_${idx}`,
     role: m.role,
     text: m.content || '',
+    mediaUrl: m.mediaUrl || null,
     time: m.timestamp
       ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       : '',
@@ -452,6 +454,17 @@ export default function WhatsAppHub() {
                       }`}
                     >
                       <p className="whitespace-pre-wrap">{msg.text}</p>
+                      {msg.mediaUrl && (
+                        <div className="mt-2">
+                          {/\.(mp4|mov)(\?|$)/i.test(msg.mediaUrl) ? (
+                            <video src={msg.mediaUrl} controls className="max-w-full rounded-lg max-h-48" />
+                          ) : /\.(mp3|ogg|wav|m4a|webm)(\?|$)/i.test(msg.mediaUrl) && msg.text.includes('Nota de voz') ? (
+                            <audio src={msg.mediaUrl} controls className="w-full max-w-[240px]" />
+                          ) : (
+                            <img src={msg.mediaUrl} alt="" className="max-w-full rounded-lg max-h-48 object-cover" />
+                          )}
+                        </div>
+                      )}
                       <p className={`text-[11px] mt-1 ${isBot ? 'text-emerald-100' : 'text-gray-400'}`}>
                         {msg.time}
                       </p>
@@ -518,6 +531,11 @@ export default function WhatsAppHub() {
                   <ShoppingBag size={12} />
                   Catálogo
                 </button>
+                <MediaComposerControls
+                  conversationId={activeId}
+                  onSent={refreshChat}
+                  onError={(errMsg) => setMessageError(errMsg)}
+                />
               </div>
 
               <div className="flex gap-2.5">
