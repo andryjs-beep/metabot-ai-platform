@@ -196,10 +196,7 @@ app.use((err, _req, res, _next) => {
   console.error('🔥 Unhandled error:', err);
 
   const statusCode = err.statusCode || err.status || 500;
-  const message =
-    process.env.NODE_ENV === 'production' && statusCode === 500
-      ? 'Internal server error'
-      : err.message || 'Internal server error';
+  const message = err.message || 'Internal server error';
 
   res.status(statusCode).json({
     success: false,
