@@ -38,6 +38,9 @@ const metaFetch = (url, options = {}) =>
 const META_OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
+  // Required by the Pages API to publish a reply to a Page post comment
+  // (Meta: "Moderate comments"). Without it every comment reply returns #10.
+  'pages_manage_engagement',
   'pages_manage_metadata',
   'pages_messaging',
   'instagram_basic',
@@ -260,6 +263,46 @@ const describePageAccessError = (error) => {
     return `La conexión con Meta puede haber expirado. Revisa la validez del token antes de reconectar. Detalle Graph API: ${error}`;
   }
   return `Meta reporta un problema con esta Fanpage: ${error}`;
+};
+
+// Scopes required to publish a reply to a Page comment (Pages API).
+const REQUIRED_COMMENT_REPLY_SCOPES = ['pages_manage_engagement'];
+const tokenScopeCache = new Map();
+
+/**
+ * Best-effort read of the scopes attached to the stored Page token via
+ * /debug_token. Returns null when the app secret is missing or Meta does not
+ * answer, so callers can stay silent instead of guessing.
+ */
+const getPageTokenScopes = async (pageAccessToken, appId, appSecret) => {
+  if (!pageAccessToken || !appId || !appSecret) return null;
+  const cacheKey = `${appId}:${pageAccessToken.slice(-16)}`;
+  const cached = tokenScopeCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15 * 60 * 1000) return cached.scopes;
+
+  try {
+    const params = new URLSearchParams({
+      input_token: pageAccessToken,
+      access_token: `${appId}|${appSecret}`,
+    });
+    const res = await metaFetch(`${GRAPH_BASE_URL}/debug_token?${params.toString()}`);
+    const data = await res.json();
+    const scopes = res.ok && Array.isArray(data?.data?.scopes) ? data.data.scopes : null;
+    tokenScopeCache.set(cacheKey, { at: Date.now(), scopes });
+    return scopes;
+  } catch {
+    return null;
+  }
+};
+
+const describeMissingCommentScopes = async (pageAccessToken, appId, appSecret) => {
+  const scopes = await getPageTokenScopes(pageAccessToken, appId, appSecret);
+  if (!scopes) return null;
+  const missing = REQUIRED_COMMENT_REPLY_SCOPES.filter((scope) => !scopes.includes(scope));
+  if (missing.length === 0) return null;
+  return `El token de esta Fanpage no incluye ${missing.join(
+    ', '
+  )}: por eso Meta rechaza responder comentarios desde el panel. Pulsa "Reconectar cuenta" dejando TODAS las páginas marcadas para renovar los permisos.`;
 };
 
 /**
@@ -1430,6 +1473,14 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
     );
     const pageAccessError = describePageAccessError(rawPageAccessError);
 
+    // Warn when the stored Page token simply lacks the comment-reply scope,
+    // which is the usual reason "responder comentario" does nothing in Meta.
+    const commentReplyScopeWarning = await describeMissingCommentScopes(
+      pageAccessToken,
+      appId,
+      appSecret
+    );
+
     // Read the Instagram really linked to the Page (cached) so Settings can
     // show a clear warning when the Page exists but its IG is not connected.
     const pageIg =
@@ -1505,6 +1556,7 @@ router.get('/meta-config', requireAuth, async (req, res, next) => {
         },
         pageConflict: conflict ? describePageConflict(conflict) : null,
         pageAccessError,
+        commentReplyScopeWarning,
         instagramLink: {
           linked: Boolean(pageIg.id),
           id: pageIg.id || null,

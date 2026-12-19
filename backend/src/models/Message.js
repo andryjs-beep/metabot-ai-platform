@@ -107,6 +107,12 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+
+    // Why the last reply attempt failed (shown in the Comments UI)
+    replyError: {
+      type: String,
+      default: '',
+    },
   },
   {
     timestamps: true,

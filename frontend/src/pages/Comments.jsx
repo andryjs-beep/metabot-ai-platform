@@ -100,12 +100,16 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
   const [editText, setEditText] = useState(comment.aiReply || '')
   const [generating, setGenerating] = useState(false)
   const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
   const [openingChat, setOpeningChat] = useState(false)
   const [chatError, setChatError] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
   const displayReply = suggestedReply || comment.aiReply
+  // Real reason the last send attempt failed (local error, or stored by the API)
+  const failureMessage = sendError || (status === 'failed' ? comment.replyError || '' : '')
+  const needsReconnect = /permission|pages_manage_engagement|code 10/i.test(failureMessage)
 
   // Jump to the Messages inbox with this person's chat selected. The backend
   // finds or creates the conversation so it also works if they never wrote.
@@ -149,7 +153,16 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
     const messageToSend = editing ? editText : (editText || displayReply)
     if (!messageToSend) return
     setSending(true)
-    try { await onSendReply(commentId, messageToSend) } finally { setSending(false) }
+    setSendError('')
+    try {
+      await onSendReply(commentId, messageToSend)
+      setEditing(false)
+      setExpanded(false)
+    } catch (error) {
+      setSendError(error?.message || 'No se pudo enviar la respuesta. Intenta de nuevo.')
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -262,10 +275,11 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
             </button>
             {editing && (
               <button
-                onClick={() => onSendReply(commentId, editText)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-500 text-white text-xs font-medium hover:bg-green-600 transition-colors"
+                onClick={handleSend}
+                disabled={sending}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-500 text-white text-xs font-medium hover:bg-green-600 transition-colors disabled:opacity-50"
               >
-                <Send size={12} />
+                {sending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
                 Send Edited
               </button>
             )}
@@ -289,6 +303,21 @@ function CommentCard({ comment, onSendReply, onIgnore, onGenerate }) {
           Ignore
         </button>
       </div>
+      {failureMessage ? (
+        <div className="rounded-xl border border-red-100 dark:border-red-900/60 bg-red-50 dark:bg-red-900/10 px-4 py-3 space-y-1">
+          <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+            No se pudo enviar la respuesta
+          </p>
+          <p className="text-xs text-red-600 dark:text-red-400 break-words">{failureMessage}</p>
+          {needsReconnect && (
+            <p className="text-xs text-red-600/80 dark:text-red-400/80">
+              Falta el permiso de Meta para responder comentarios: ve a{' '}
+              <span className="font-semibold">Settings → Reconectar cuenta</span> (deja todas las
+              páginas marcadas) para renovar los permisos.
+            </p>
+          )}
+        </div>
+      ) : null}
       {chatError && (
         <p className="text-xs text-red-600 dark:text-red-400">{chatError}</p>
       )}
@@ -325,8 +354,13 @@ export default function Comments() {
   const sendReply = async (commentId, replyText) => {
     try {
       await api.put(`/comments/${commentId}/reply`, { message: replyText })
-      queryClient.invalidateQueries({ queryKey: ['comments'] })
-    } catch { /* use demo state */ }
+      await queryClient.invalidateQueries({ queryKey: ['comments'] })
+    } catch (error) {
+      // Never fail silently: the card shows this message to the operator.
+      throw new Error(
+        error?.response?.data?.error || 'No se pudo enviar la respuesta a Meta. Intenta de nuevo.'
+      )
+    }
   }
 
   const ignoreComment = async (commentId) => {

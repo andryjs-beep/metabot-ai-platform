@@ -13,7 +13,8 @@ import { Router } from 'express';
 import { body, query, validationResult } from 'express-validator';
 import Message from '../models/Message.js';
 import { generateAIResponse } from '../services/aiService.js';
-import { replyToInstagramComment, replyToFacebookComment, getPostPreview } from '../services/metaApi.js';
+import { sendCommentReply } from '../services/commentReplyService.js';
+import { getPostPreview } from '../services/metaApi.js';
 
 const router = Router();
 
@@ -116,19 +117,9 @@ router.put(
 
       const { message } = req.body;
 
-      // Send via Meta
-      if (comment.platform === 'instagram') {
-        await replyToInstagramComment(comment.messageId, message);
-      } else {
-        await replyToFacebookComment(comment.messageId, message);
-      }
-
-      // Update DB
-      comment.aiReply = message;
-      comment.replyStatus = 'manual';
-      comment.replySource = 'human';
-      comment.sentAt = new Date();
-      await comment.save();
+      // Send via Meta. On failure the comment is stored as 'failed' with the
+      // Graph API reason so the dashboard can explain what happened.
+      await sendCommentReply(comment, message);
 
       res.json({ success: true, data: comment });
     } catch (error) {

@@ -18,6 +18,7 @@ import {
 } from '../src/routes/webhooks.js';
 import { tryHandleButtonClickMessage } from '../src/services/automationService.js';
 import { buildButtonMessagePayload, selectInstagramButtonEndpointId, getPostPreview } from '../src/services/metaApi.js';
+import { sendCommentReply } from '../src/services/commentReplyService.js';
 import { isMetaWebhookRequest } from '../src/utils/webhookRequest.js';
 import { formatMetaGraphError, normalizeMetaGraphError } from '../src/utils/metaGraphError.js';
 
@@ -406,4 +407,64 @@ test('Instagram comment is processed even when legacy META_INSTAGRAM_ACCOUNT_ID 
     else process.env.META_INSTAGRAM_ACCOUNT_ID = previous;
   }
   assert.equal(messageUpsertCalled, true);
+});
+
+test('dashboard comment reply stores the Meta error instead of failing silently', async () => {
+  const saved = [];
+  const comment = {
+    platform: 'facebook',
+    messageId: 'post_1_comment_2',
+    async save() {
+      saved.push({ replyStatus: this.replyStatus, replyError: this.replyError });
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      sendCommentReply(comment, 'Gracias por escribir', async () => {
+        throw new Error('(#10) Permission denied: pages_manage_engagement is required');
+      }),
+    /No se pudo enviar la respuesta: \(#10\) Permission denied/
+  );
+
+  assert.equal(comment.replyStatus, 'failed');
+  assert.equal(comment.replySource, 'human');
+  assert.match(comment.replyError, /pages_manage_engagement/);
+  assert.equal(saved.length, 1);
+});
+
+test('dashboard comment reply marks the comment as human-answered on success', async () => {
+  const comment = {
+    platform: 'instagram',
+    messageId: 'ig_comment_1',
+    replyError: 'previous failure',
+    async save() {
+      this.saved = true;
+    },
+  };
+
+  await sendCommentReply(comment, '  Gracias  ', async () => {});
+
+  assert.equal(comment.replyStatus, 'manual');
+  assert.equal(comment.replySource, 'human');
+  assert.equal(comment.aiReply, 'Gracias');
+  assert.equal(comment.replyError, '');
+  assert.ok(comment.sentAt instanceof Date);
+  assert.equal(comment.saved, true);
+});
+
+test('dashboard comment reply rejects an empty message before calling Meta', async () => {
+  let called = false;
+  const comment = { platform: 'facebook', messageId: 'comment_1', async save() {} };
+
+  await assert.rejects(
+    () =>
+      sendCommentReply(comment, '   ', async () => {
+        called = true;
+      }),
+    /no puede estar vacía/
+  );
+
+  assert.equal(called, false);
+  assert.equal(comment.replyStatus, undefined);
 });
