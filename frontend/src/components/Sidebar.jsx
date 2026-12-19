@@ -5,6 +5,9 @@ import {
   MessageSquare,
   Inbox,
   ShoppingBag,
+  Users,
+  ClipboardList,
+  MapPin,
   Settings,
   Sun,
   Moon,
@@ -21,6 +24,9 @@ const navItems = [
   { to: '/comments', icon: MessageSquare, label: 'Comments' },
   { to: '/messages', icon: Inbox, label: 'Messages' },
   { to: '/catalog', icon: ShoppingBag, label: 'Catalog' },
+  { to: '/crm', icon: Users, label: 'CRM Clientes' },
+  { to: '/orders', icon: ClipboardList, label: 'Pedidos' },
+  { to: '/delivery-zones', icon: MapPin, label: 'Zonas Delivery' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ]
 

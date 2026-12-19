@@ -5,6 +5,9 @@ import Automations from './pages/Automations.jsx'
 import Comments from './pages/Comments.jsx'
 import Messages from './pages/Messages.jsx'
 import Catalog from './pages/Catalog.jsx'
+import CrmCustomers from './pages/CrmCustomers.jsx'
+import Orders from './pages/Orders.jsx'
+import DeliveryZones from './pages/DeliveryZones.jsx'
 import Settings from './pages/Settings.jsx'
 import Admin from './pages/Admin.jsx'
 import AuthPage from './pages/AuthPage.jsx'
@@ -82,6 +85,9 @@ export default function App() {
           <Route path="/comments" element={<Comments />} />
           <Route path="/messages" element={<Messages />} />
           <Route path="/catalog" element={<Catalog />} />
+          <Route path="/crm" element={<CrmCustomers />} />
+          <Route path="/orders" element={<Orders />} />
+          <Route path="/delivery-zones" element={<DeliveryZones />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/admin" element={<Admin />} />
         </Routes>
