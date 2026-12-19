@@ -20,13 +20,23 @@ import messagesRoutes from './routes/messages.js';
 import catalogRoutes from './routes/catalog.js';
 import configRoutes from './routes/config.js';
 import automationsRoutes from './routes/automations.js';
+import crmRoutes from './routes/crm.js';
+import ordersRoutes from './routes/orders.js';
+import deliveryZonesRoutes from './routes/deliveryZones.js';
+import publicRoutes from './routes/public.js';
+import providerWebhooksRoutes from './routes/providerWebhooks.js';
+import integrationsRoutes from './routes/integrations.js';
 import adminRoutes from './routes/admin.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { startRemarketingScheduler } from './services/remarketingService.js';
 import Automation from './models/Automation.js';
 import BotConfig from './models/BotConfig.js';
 import { repairLegacyTenantIndexes } from './utils/legacyIndexes.js';
-import { isMetaWebhookRequest } from './utils/webhookRequest.js';
+import {
+  isMetaWebhookRequest,
+  isProviderWebhookRequest,
+  isUnthrottledWebhookRequest,
+} from './utils/webhookRequest.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -86,10 +96,11 @@ const globalApiLimiter = rateLimit({
   max: 200,
   standardHeaders: true,
   legacyHeaders: false,
-  // Meta webhooks must never be throttled: a 429 makes Meta retry (or disable
-  // the subscription) and real comments/DMs would be lost during busy periods.
-  // The endpoint is already protected by the X-Hub-Signature-256 verification.
-  skip: isMetaWebhookRequest,
+  // Webhooks (Meta and provider webhooks such as Drop Panas) must never be
+  // throttled: a 429 makes the provider retry or disable the subscription and
+  // real events would be lost during busy periods. Meta is protected by the
+  // X-Hub-Signature-256 check; provider webhooks by their per-tenant secret URL.
+  skip: isUnthrottledWebhookRequest,
   message: { success: false, error: 'Demasiadas peticiones. Intenta de nuevo en unos minutos.' },
 });
 
@@ -138,10 +149,10 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-// Sanitize parsed user input. Do not mutate Meta's signed webhook payload or
-// its dotted hub.* verification query parameters.
+// Sanitize parsed user input. Do not mutate webhook payloads: Meta's signed
+// payload and dotted hub.* query params, or provider payloads stored raw.
 app.use((req, _res, next) => {
-  if (!isMetaWebhookRequest(req)) {
+  if (!isMetaWebhookRequest(req) && !isProviderWebhookRequest(req)) {
     if (req.body) sanitizeObject(req.body);
     if (req.query) sanitizeObject(req.query);
   }
@@ -166,6 +177,12 @@ app.use('/api/messages', requireAuth, messagesRoutes);
 app.use('/api/catalog', requireAuth, catalogRoutes);
 app.use('/api/config', requireAuth, configRoutes);
 app.use('/api/automations', requireAuth, automationsRoutes);
+app.use('/api/crm', requireAuth, crmRoutes);
+app.use('/api/orders', requireAuth, ordersRoutes);
+app.use('/api/delivery-zones', requireAuth, deliveryZonesRoutes);
+app.use('/api/public', publicRoutes);
+app.use('/api/webhooks', providerWebhooksRoutes);
+app.use('/api/integrations', requireAuth, integrationsRoutes);
 app.use('/api/admin', requireAuth, adminRoutes);
 
 // ─── 404 Handler ──────────────────────────────────────────────────────────────

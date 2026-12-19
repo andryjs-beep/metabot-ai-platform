@@ -136,6 +136,14 @@ const botConfigSchema = new mongoose.Schema(
     metaInstagramUsername: { type: String, default: '' },
     metaPageId: { type: String, default: '' },
     metaPageName: { type: String, default: '' },
+    // Secret token of the tenant's Drop Panas webhook URL
+    // (/api/webhooks/dropanas/:token). Generated on first use; rotating it
+    // invalidates the previous URL. Empty means "not generated yet".
+    dropanasWebhookToken: { type: String, default: '', trim: true },
+    // Per-webhook HMAC-SHA256 secret shown once by Drop Panas when creating the
+    // webhook ("Webhook Secret"). Used to verify X-DroPanas-Signature. Never
+    // returned by the API; empty means signatures are not enforced yet.
+    dropanasWebhookSecret: { type: String, default: '', trim: true },
     // Account-wide fallback flow for comments on posts/ads that have no
     // post-specific Automation (for example dark ads or newly published posts).
     defaultInstagramAutomationId: { type: String, default: '' },
@@ -203,6 +211,15 @@ const botConfigSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+  }
+);
+
+botConfigSchema.index(
+  { dropanasWebhookToken: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { dropanasWebhookToken: { $gt: '' } },
+    name: 'dropanas_webhook_token_unique',
   }
 );
 
